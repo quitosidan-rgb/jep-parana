@@ -42,6 +42,15 @@ function fmtGcalDate(dateStr, timeStr) {
   const t = timeStr.replace(':','')+'00';
   return `${d}T${t}`;
 }
+// Fin del evento: 2 horas después del inicio (pasa al día siguiente si hace falta)
+function fmtGcalFin(dateStr, timeStr) {
+  if (!timeStr) return fmtGcalDate(dateStr);
+  const [h,m] = timeStr.split(':').map(Number);
+  const f = new Date(dateStr+'T12:00:00');
+  if (h+2>=24) f.setDate(f.getDate()+1);
+  const p = n => String(n).padStart(2,'0');
+  return `${f.getFullYear()}${p(f.getMonth()+1)}${p(f.getDate())}T${p((h+2)%24)}${p(m)}00`;
+}
 function toast(msg,ok=true) {
   const n=document.getElementById('notify');
   n.textContent=msg; n.style.background=ok?'var(--navy)':'var(--red)';
@@ -297,7 +306,7 @@ window.openNotificarEvento=function(eventoId){
 
   // Google Calendar link
   const gcStart=fmtGcalDate(e.fecha, e.hora);
-  const gcEnd=fmtGcalDate(e.fecha, e.hora ? (parseInt(e.hora.split(':')[0])+2)+':'+e.hora.split(':')[1] : null) || (e.fecha.replace(/-/g,''));
+  const gcEnd=fmtGcalFin(e.fecha, e.hora);
   const gcLink=`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.nombre)}&dates=${gcStart}/${gcEnd}&details=${encodeURIComponent(e.desc||t.label)}&location=${encodeURIComponent(e.lugar||'')}`;
   document.getElementById('notif-gcal-link').href=gcLink;
 
@@ -369,9 +378,7 @@ function enviarNotifEvento(e,miembros,cuerpo){
 function descargarICS(e){
   const d=new Date(e.fecha+'T12:00:00');
   const start=fmtGcalDate(e.fecha, e.hora);
-  const hora=e.hora?e.hora.split(':'):[19,0];
-  const endH=String(parseInt(hora[0])+2).padStart(2,'0');
-  const end=`${e.fecha.replace(/-/g,'')}T${endH}${hora[1]||'00'}00`;
+  const end=fmtGcalFin(e.fecha, e.hora);
   const ics=`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//JEP//Panel//ES\nBEGIN:VEVENT\nDTSTART:${start}\nDTEND:${end}\nSUMMARY:${e.nombre}\nDESCRIPTION:${(e.desc||'').replace(/\n/g,'\\n')}\nLOCATION:${e.lugar||''}\nEND:VEVENT\nEND:VCALENDAR`;
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([ics],{type:'text/calendar'}));
@@ -534,6 +541,10 @@ window.verActa=function(id){
 window.copiarActa=()=>navigator.clipboard.writeText(actaActivaTexto).then(()=>toast('Acta copiada ✓'));
 window.descargarActa=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([actaActivaTexto],{type:'text/plain'}));a.download=actaActivaNombre;a.click();};
 window.eliminarActa=async function(id){if(!confirm('¿Eliminás esta acta?'))return;await dbRemove('actas',id);toast('Acta eliminada');};
+
+// Los filtros de Eventos y Tareas llaman a estas funciones desde el HTML
+window.renderEventos=renderEventos;
+window.renderTareas=renderTareas;
 
 // ── BADGES ─────────────────────────────────────────
 function updateBadges(){
