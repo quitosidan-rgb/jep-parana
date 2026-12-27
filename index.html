@@ -59,12 +59,22 @@ function fmtGcalDate(dateStr, timeStr) {
 }
 // Fin del evento: 2 horas después del inicio (pasa al día siguiente si hace falta)
 function fmtGcalFin(dateStr, timeStr) {
-  if (!timeStr) return fmtGcalDate(dateStr);
-  const [h,m] = timeStr.split(':').map(Number);
   const f = new Date(dateStr+'T12:00:00');
-  if (h+2>=24) f.setDate(f.getDate()+1);
   const p = n => String(n).padStart(2,'0');
+  if (!timeStr) { // todo el día: el fin es el día siguiente, sin incluirlo
+    f.setDate(f.getDate()+1);
+    return `${f.getFullYear()}${p(f.getMonth()+1)}${p(f.getDate())}`;
+  }
+  const [h,m] = timeStr.split(':').map(Number);
+  if (h+2>=24) f.setDate(f.getDate()+1);
   return `${f.getFullYear()}${p(f.getMonth()+1)}${p(f.getDate())}T${p((h+2)%24)}${p(m)}00`;
+}
+// Con invitados, Google Calendar les manda la invitación al guardar el evento
+function linkGcal(e, invitados=[]) {
+  const q = {action:'TEMPLATE', text:e.nombre, dates:`${fmtGcalDate(e.fecha,e.hora)}/${fmtGcalFin(e.fecha,e.hora)}`,
+    ctz:'America/Argentina/Buenos_Aires', details:e.desc||(TIPOS[e.tipo]||TIPOS.evento).label, location:e.lugar||''};
+  if (invitados.length) q.add = invitados.map(m=>m.email).join(',');
+  return 'https://calendar.google.com/calendar/render?'+Object.entries(q).map(([k,v])=>`${k}=${encodeURIComponent(v)}`).join('&');
 }
 function toast(msg,ok=true) {
   const n=document.getElementById('notify');
@@ -251,6 +261,7 @@ function renderEventos() {
           <span class="event-badge ${t.badge}">${t.label}</span>
           ${e.recurrente?`<span class="event-badge" style="background:var(--blue-soft);color:var(--blue);margin-left:4px">🔄 Recurrente</span>`:''}
           ${et.length?`<span class="event-badge" style="background:var(--gold-soft);color:#92400e;margin-left:4px">📋 ${et.length} tarea${et.length>1?'s':''}</span>`:''}
+          ${typeof e.asistentes==='string'?`<span class="event-badge" style="background:var(--surface2);color:var(--text-mid);margin-left:4px">👥 ${asistentesDe(e).length}</span>`:''}
           ${e.notificado?`<span class="event-badge" style="background:var(--green-soft);color:var(--green);margin-left:4px">✉️ Notificado</span>`:''}
         </div>
       </div>
@@ -264,6 +275,30 @@ function renderEventos() {
   }).join('');
 }
 
+// Los asistentes se guardan como ids separados por coma. Los eventos viejos no tienen el dato: van todos.
+function asistentesDe(e) {
+  const miembros=arr('miembros');
+  if(typeof e?.asistentes!=='string') return miembros;
+  const ids=e.asistentes.split(',');
+  return miembros.filter(m=>ids.includes(m.id));
+}
+function listaAsistentes(elegidos) {
+  const miembros=arr('miembros');
+  if(!miembros.length) return '<p style="font-size:.8rem;color:var(--text-muted)">No hay miembros cargados todavía.</p>';
+  return miembros.map(m=>`
+      <label class="asistente">
+        <input type="checkbox" value="${m.id}" style="accent-color:var(--blue)" ${elegidos.some(x=>x.id===m.id)?'checked':''}>
+        <span class="asistente-avatar" style="background:${colorDe(m)}">${esc(initials(m.nombre))}</span>
+        <span style="flex:1">
+          <span style="font-weight:600">${esc(m.nombre)}</span>
+          ${m.email?`<span style="display:block;font-size:.7rem;color:var(--text-muted)">${esc(m.email)}</span>`:'<span style="display:block;font-size:.7rem;color:var(--orange)">⚠️ Sin email — no recibirá la invitación</span>'}
+        </span>
+      </label>`).join('');
+}
+function idsMarcados(contenedor) {
+  return Array.from(document.querySelectorAll(`#${contenedor} input:checked`)).map(c=>c.value);
+}
+
 let editEventoId=null;
 window.openModalEvento=function(id){
   editEventoId=id||null;
@@ -272,7 +307,7 @@ window.openModalEvento=function(id){
     document.getElementById('e-nombre').value=e.nombre;
     document.getElementById('e-tipo').value=e.tipo;
     document.getElementById('e-fecha').value=e.fecha;
-    document.getElementById('e-hora').value=e.hora||'19:00';
+    document.getElementById('e-hora').value=e.hora??'19:00';
     document.getElementById('e-lugar').value=e.lugar||'';
     document.getElementById('e-desc').value=e.desc||'';
     document.getElementById('e-recurrente').value=e.recurrente||'';
@@ -287,6 +322,8 @@ window.openModalEvento=function(id){
     document.getElementById('modal-evento-title').textContent='Nuevo evento';
     document.getElementById('btn-guardar-evento').textContent='Guardar evento';
   }
+  const evento=id?arr('eventos').find(e=>e.id===id):null;
+  document.getElementById('e-asistentes').innerHTML=listaAsistentes(asistentesDe(evento));
   openModal('modal-evento');
 };
 window.editarEvento=id=>window.openModalEvento(id);
@@ -296,6 +333,7 @@ window.guardarEvento=async function(){
   const fecha=document.getElementById('e-fecha').value;
   if(!nombre||!fecha){toast('Completá nombre y fecha',false);return;}
   const data={nombre,fecha,tipo:document.getElementById('e-tipo').value,hora:document.getElementById('e-hora').value,lugar:document.getElementById('e-lugar').value.trim(),desc:document.getElementById('e-desc').value.trim(),recurrente:document.getElementById('e-recurrente').value};
+  if(arr('miembros').length) data.asistentes=idsMarcados('e-asistentes').join(',');
   if(editEventoId){
     await dbUpdate('eventos',editEventoId,data);
     closeModal('modal-evento'); toast('Evento actualizado ✓');
@@ -319,45 +357,26 @@ window.openNotificarEvento=function(eventoId){
   document.getElementById('notif-titulo').textContent=`${t.icon} ${e.nombre}`;
   document.getElementById('notif-meta').textContent=fmtLong(d)+(e.hora?' · '+e.hora+'h':'')+(e.lugar?' · 📍'+e.lugar:'');
 
-  // Google Calendar link
-  const gcStart=fmtGcalDate(e.fecha, e.hora);
-  const gcEnd=fmtGcalFin(e.fecha, e.hora);
-  const gcLink=`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.nombre)}&dates=${gcStart}/${gcEnd}&details=${encodeURIComponent(e.desc||t.label)}&location=${encodeURIComponent(e.lugar||'')}`;
-  document.getElementById('notif-gcal-link').href=gcLink;
-
-  // ICS download
-  document.getElementById('notif-ics-btn').onclick=()=>descargarICS(e);
-
-  // Lista de miembros
   const lista=document.getElementById('notif-miembros');
-  if(!miembros.length){
-    lista.innerHTML='<p style="font-size:.8rem;color:var(--text-muted)">No hay miembros cargados todavía.</p>';
-  } else {
-    lista.innerHTML=miembros.map(m=>`
-      <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;padding:6px;border-radius:6px;transition:background .1s" onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background=''">
-        <input type="checkbox" value="${m.id}" class="notif-check" style="accent-color:var(--blue)" ${m.email?'checked':''}>
-        <span style="width:28px;height:28px;border-radius:50%;background:${colorDe(m)};display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:.72rem;font-weight:700;flex-shrink:0">${esc(initials(m.nombre))}</span>
-        <span style="flex:1">
-          <span style="font-weight:600">${esc(m.nombre)}</span>
-          ${m.email?`<span style="display:block;font-size:.7rem;color:var(--text-muted)">${esc(m.email)}</span>`:'<span style="display:block;font-size:.7rem;color:var(--orange)">⚠️ Sin email — no recibirá el correo</span>'}
-        </span>
-      </label>`).join('');
-  }
-
-  // Preview del email
-  actualizarPreviewNotif(e, miembros, gcLink);
-  lista.querySelectorAll('.notif-check').forEach(cb=>cb.onchange=()=>actualizarPreviewNotif(e,miembros,gcLink));
+  lista.innerHTML=listaAsistentes(asistentesDe(e));
+  actualizarPreviewNotif(e,miembros);
+  lista.onchange=()=>{
+    actualizarPreviewNotif(e,miembros);
+    dbUpdate('eventos',e.id,{asistentes:idsMarcados('notif-miembros').join(',')});
+  };
 
   openModal('modal-notificar');
 };
 
-function actualizarPreviewNotif(e,miembros,gcLink){
-  const checks=document.querySelectorAll('.notif-check:checked');
-  const seleccionados=Array.from(checks).map(c=>c.value);
+function actualizarPreviewNotif(e,miembros){
+  const seleccionados=idsMarcados('notif-miembros');
   const conEmail=seleccionados.map(id=>miembros.find(m=>m.id===id)).filter(m=>m&&m.email);
   const sinEmail=seleccionados.map(id=>miembros.find(m=>m.id===id)).filter(m=>m&&!m.email);
   const t=TIPOS[e.tipo]||TIPOS.evento;
   const d=new Date(e.fecha+'T12:00:00');
+
+  document.getElementById('notif-gcal-link').href=linkGcal(e,conEmail);
+  document.getElementById('notif-ics-btn').onclick=()=>descargarICS(e,conEmail);
 
   const cuerpo=`¡Hola!
 
@@ -366,7 +385,7 @@ Te invitamos al próximo ${t.label}:
 📅 Fecha: ${fmtLong(d)}
 ${e.hora?'🕐 Hora: '+e.hora+'hs\n':''}${e.lugar?'📍 Lugar: '+e.lugar+'\n':''}
 ${e.desc?e.desc+'\n':''}
-👉 Agregalo a tu calendario: ${gcLink}
+👉 Agregalo a tu calendario: ${linkGcal({...e,desc:''})}
 
 ¡Los esperamos!
 Jóvenes Empresarios Paraná`;
@@ -390,11 +409,32 @@ function enviarNotifEvento(e,miembros,cuerpo){
   toast('✉️ Abriendo tu email con la invitación');
 }
 
-function descargarICS(e){
-  const d=new Date(e.fecha+'T12:00:00');
-  const start=fmtGcalDate(e.fecha, e.hora);
-  const end=fmtGcalFin(e.fecha, e.hora);
-  const ics=`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//JEP//Panel//ES\nBEGIN:VEVENT\nDTSTART:${start}\nDTEND:${end}\nSUMMARY:${e.nombre}\nDESCRIPTION:${(e.desc||'').replace(/\n/g,'\\n')}\nLOCATION:${e.lugar||''}\nEND:VEVENT\nEND:VCALENDAR`;
+// Texto del .ics: escapa los caracteres especiales y corta las líneas largas, como pide el formato
+function icsTexto(v) { return String(v??'').replace(/[\\;,]/g,'\\$&').replace(/\r?\n/g,'\\n'); }
+function icsLinea(l) {
+  let out='', largo=0;
+  for(const c of l){
+    const n=new TextEncoder().encode(c).length;
+    if(largo+n>73){out+='\r\n ';largo=1;}
+    out+=c; largo+=n;
+  }
+  return out;
+}
+function armarICS(e,invitados=[]) {
+  const utc=d=>d.toISOString().replace(/[-:]|\.\d+/g,'');
+  const inicio=new Date(`${e.fecha}T${e.hora}:00-03:00`); // hora de Argentina
+  const organizador=auth?.currentUser?.email;
+  return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//JEP//Panel//ES','BEGIN:VEVENT',
+    `UID:${e.id}@jep-parana`,`DTSTAMP:${utc(new Date())}`,
+    ...(e.hora?[`DTSTART:${utc(inicio)}`,`DTEND:${utc(new Date(inicio.getTime()+2*60*60*1000))}`]
+              :[`DTSTART;VALUE=DATE:${fmtGcalDate(e.fecha)}`,`DTEND;VALUE=DATE:${fmtGcalFin(e.fecha)}`]),
+    `SUMMARY:${icsTexto(e.nombre)}`,`DESCRIPTION:${icsTexto(e.desc)}`,`LOCATION:${icsTexto(e.lugar)}`,
+    ...(organizador&&invitados.length?[`ORGANIZER:mailto:${organizador}`]:[]),
+    ...invitados.map(m=>`ATTENDEE;CN="${String(m.nombre).replace(/["\r\n]/g,'')}";RSVP=TRUE:mailto:${String(m.email).replace(/\s/g,'')}`),
+    'END:VEVENT','END:VCALENDAR'].map(icsLinea).join('\r\n')+'\r\n';
+}
+function descargarICS(e,invitados){
+  const ics=armarICS(e,invitados);
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([ics],{type:'text/calendar'}));
   a.download=e.nombre.replace(/\s+/g,'_')+'.ics';
@@ -488,7 +528,7 @@ window.fillEmailEvento=function(){
   const id=document.getElementById('email-evento').value,e=arr('eventos').find(e=>e.id===id);
   if(!e)return;
   const t=TIPOS[e.tipo]||TIPOS.evento,d=new Date(e.fecha+'T12:00:00');
-  const gcLink=`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.nombre)}&dates=${fmtGcalDate(e.fecha,e.hora)}/${fmtGcalFin(e.fecha,e.hora)}&location=${encodeURIComponent(e.lugar||'')}`;
+  const gcLink=linkGcal({...e,desc:''});
   document.getElementById('email-asunto').value=`${t.icon} Jóvenes Empresarios Paraná — ${e.nombre}`;
   document.getElementById('email-cuerpo').value=`¡Hola a todos!\n\nLes recordamos que el próximo ${t.label} se realizará:\n\n📅 Fecha: ${fmtLong(d)}\n${e.hora?'🕐 Hora: '+e.hora+'hs\n':''}${e.lugar?'📍 Lugar: '+e.lugar+'\n':''}\n${e.desc?e.desc+'\n':''}👉 Agregalo a tu calendario: ${gcLink}\n\n¡Los esperamos!\n\nJóvenes Empresarios Paraná`;
 };
@@ -794,6 +834,12 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
 .upcoming-name{font-size:.85rem;font-weight:600}
 .upcoming-sub{font-size:.72rem;color:var(--text-muted);margin-top:2px}
 
+/* Asistentes */
+.asistentes{max-height:200px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:8px}
+.asistente{display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;padding:6px;border-radius:6px;transition:background .1s}
+.asistente:hover{background:var(--surface2)}
+.asistente-avatar{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:.72rem;font-weight:700;flex-shrink:0}
+
 /* Notificar modal */
 .notif-event-card{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:16px}
 .notif-event-title{font-size:.95rem;font-weight:700}
@@ -993,6 +1039,7 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
     <div class="form-group"><label class="form-label">Lugar</label><input type="text" class="form-input" id="e-lugar" placeholder="Bar El Ágora, Paraná"></div>
     <div class="form-group"><label class="form-label">Descripción</label><textarea class="form-textarea" id="e-desc"></textarea></div>
     <div class="form-group"><label class="form-label">¿Es recurrente?</label><select class="form-select" id="e-recurrente"><option value="">No, es único</option><option value="mensual-regular">📆 Reunión mensual regular</option><option value="ultimo-miercoles">Último miércoles de cada mes</option><option value="mensual">Mensual (mismo día)</option></select></div>
+    <div class="form-group"><label class="form-label">Asistentes</label><div id="e-asistentes" class="asistentes"></div></div>
     <div class="modal-actions"><button class="btn btn-secondary" onclick="closeModal('modal-evento')">Cancelar</button><button class="btn btn-primary" id="btn-guardar-evento" onclick="guardarEvento()">Guardar evento</button></div>
   </div>
 </div>
@@ -1007,12 +1054,12 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
       <div class="notif-event-meta" id="notif-meta">—</div>
     </div>
     <div class="notif-cal-actions">
-      <a id="notif-gcal-link" href="#" target="_blank" class="btn btn-secondary" style="text-decoration:none">📅 Abrir en Google Calendar</a>
+      <a id="notif-gcal-link" href="#" target="_blank" class="btn btn-secondary" style="text-decoration:none">📅 Invitar con Google Calendar</a>
       <button id="notif-ics-btn" class="btn btn-secondary">💾 Descargar .ics (Outlook / Apple)</button>
     </div>
     <div class="form-group">
       <label class="form-label">¿A quiénes les enviás la invitación?</label>
-      <div id="notif-miembros" style="max-height:200px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+      <div id="notif-miembros" class="asistentes"></div>
       <div class="notif-status" id="notif-status"></div>
     </div>
     <div class="form-group">

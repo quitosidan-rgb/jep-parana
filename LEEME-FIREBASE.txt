@@ -70,6 +70,21 @@ QUÉ SE HIZO (27/12/2026)
 - Arreglados: filtros de Eventos y Tareas, y hora de fin de las invitaciones
   y avisos.
 
+- Asistentes: se eligen al crear o editar el evento y quedan guardados.
+  "Invitar con Google Calendar" ya los trae cargados: al guardar ahí, Google
+  pregunta si les manda la invitación. El .ics también los incluye.
+- El .ics cumple el formato (hora de Argentina, comas, eventos sin hora).
+
+
+CÓMO INVITAR A UN EVENTO
+------------------------
+1. Eventos > Nuevo evento: completá los datos y marcá los asistentes.
+2. Al guardar se abre "Notificar asistentes". Podés usar:
+   - Invitar con Google Calendar: guardá el evento y aceptá enviar invitaciones.
+   - Enviar por email: abre tu correo con el mensaje listo; lo mandás vos.
+   - Descargar .ics: para Outlook o Apple. El mail no lo adjunta solo.
+Los miembros sin email no reciben nada hasta que se complete ese dato.
+
 
 PRUEBAS
 -------
@@ -77,6 +92,7 @@ Hechas en Chromium con el emulador oficial de Firebase y estas mismas reglas:
 38 comprobaciones, todas bien. Incluyen dos dispositivos a la vez, miembros solo
 con nombre, eventos, invitaciones, tareas, avisos, actas, cuentas sin permiso y
 textos con código.
+Después se sumaron 25 comprobaciones de asistentes, calendario, .ics y mail.
 
 SIN PROBAR, porque necesita la configuración real:
 - La ventana de Google (en la prueba se simuló la cuenta).
