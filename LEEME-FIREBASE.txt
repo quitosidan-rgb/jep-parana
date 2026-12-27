@@ -1,0 +1,87 @@
+PANEL JÓVENES EMPRESARIOS PARANÁ
+================================
+
+PASOS PARA PONERLO EN MARCHA (una sola vez, gratis y sin tarjeta)
+-----------------------------------------------------------------
+Los nombres de los menús pueden variar un poco según el idioma de la consola.
+
+1. PROYECTO
+   Entrá a https://console.firebase.google.com y creá un proyecto
+   (o usá el que ya tenías: los datos cargados se conservan).
+   Dejalo en el plan gratuito "Spark".
+
+2. BASE DE DATOS
+   Realtime Database > Crear base de datos > elegí "modo bloqueado".
+   NO uses "modo de prueba": deja la base abierta a cualquiera.
+
+3. REGLAS
+   Realtime Database > pestaña Reglas. Borrá todo, pegá el contenido de
+   database.rules.json y tocá Publicar.
+   Si ya tenías una base en modo de prueba, este paso es el que la cierra.
+
+4. INGRESO CON GOOGLE
+   Authentication > Comenzar > Método de acceso > Google > Habilitar > Guardar.
+   Authentication > Configuración > Dominios autorizados > Agregar:
+       quitosidan-rgb.github.io
+
+5. QUIÉNES PUEDEN ENTRAR
+   Realtime Database > pestaña Datos. En la raíz agregá "autorizados" y
+   adentro una línea por persona: su email de Google en minúsculas,
+   cambiando CADA PUNTO POR UNA COMA, con valor true. Ejemplo:
+
+       autorizados
+         juan,perez@gmail,com : true
+         ana@gmail,com : true
+
+   Agregate primero a vos. Para quitar a alguien, borrá su línea.
+   La lista se cambia solo desde la consola, nunca desde el panel.
+   Cargar a alguien como miembro en el panel NO le da permiso para entrar.
+
+6. CONFIGURACIÓN
+   Configuración del proyecto (engranaje) > Tus apps > Web (</>) > registrar.
+   Copiá el bloque "const firebaseConfig = { ... };" y reemplazá con él el de
+   firebase-config.js. Fijate que tenga databaseURL; si falta, copiala de la
+   parte de arriba de Realtime Database > Datos.
+   Estos datos no son una contraseña y pueden estar en un repositorio público.
+   Si GitHub avisa que encontró una "Google API Key", es esta: la protección
+   real son las reglas del paso 3.
+
+7. PUBLICAR
+   En GitHub: Settings > Pages > Deploy from a branch > main > / (root) > Save.
+   Queda en https://quitosidan-rgb.github.io/jep-parana/
+
+8. COMPROBAR
+   Entrá con tu cuenta: tiene que abrir el panel.
+   Entrá con una cuenta que no esté en la lista: tiene que decir "no autorizada".
+
+
+QUÉ SE HIZO (27/12/2026)
+------------------------
+- Panel traído de eco-crm (panel.html, que no se tocó).
+  Copia exacta en respaldo/panel-original.html.txt. Para verla, quitale ".txt".
+- Configuración de Firebase en un archivo único. Antes se pegaba en cada
+  dispositivo. Si un navegador tenía una guardada, el panel la muestra para
+  copiarla.
+- Ingreso con Google y reglas que solo dejan pasar a los autorizados.
+- Los textos cargados se muestran siempre como texto: ya no pueden meter código.
+- "Cambiar base de datos" pasó a ser "Cerrar sesión". La base ahora se cambia
+  en firebase-config.js.
+- Si no se puede guardar, el panel avisa. Antes fallaba en silencio.
+- Arreglados: filtros de Eventos y Tareas, y hora de fin de las invitaciones
+  y avisos.
+
+
+PRUEBAS
+-------
+Hechas en Chromium con el emulador oficial de Firebase y estas mismas reglas:
+38 comprobaciones, todas bien. Incluyen dos dispositivos a la vez, miembros solo
+con nombre, eventos, invitaciones, tareas, avisos, actas, cuentas sin permiso y
+textos con código.
+
+SIN PROBAR, porque necesita la configuración real:
+- La ventana de Google (en la prueba se simuló la cuenta).
+- El proyecto real de Firebase y la publicación en GitHub Pages.
+- Celulares y otros navegadores.
+
+SIN TOCAR (ya era así en el original):
+- Un evento de hoy no figura entre los "próximos" del Dashboard.

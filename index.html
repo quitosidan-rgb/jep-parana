@@ -5,33 +5,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Jóvenes Empresarios Paraná — Panel</title>
 
+<script src="firebase-config.js"></script>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getDatabase, ref, set, onValue, remove, update }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 
-let db = null;
+let db = null, auth = null;
 
 function initFirebase(config) {
-  try { const app = initializeApp(config); db = getDatabase(app); return true; }
+  try { const app = initializeApp(config); db = getDatabase(app); auth = getAuth(app); auth.languageCode = 'es'; return true; }
   catch(e) { console.error(e); return false; }
 }
 
 // ── STATE ──────────────────────────────────────────
 let state = { miembros:{}, eventos:{}, tareas:{}, actas:{} };
 
-function subscribe() {
-  ['miembros','eventos','tareas','actas'].forEach(col => {
-    onValue(ref(db,'jep/'+col), snap => { state[col]=snap.val()||{}; refreshView(); });
-  });
+// Una sola suscripción a todo: si las reglas rechazan a la persona, el panel no se abre
+function subscribe(alEntrar, alRechazar) {
+  return onValue(ref(db,'jep'), snap => {
+    const v=snap.val()||{};
+    ['miembros','eventos','tareas','actas'].forEach(col => { state[col]=v[col]||{}; });
+    alEntrar(); refreshView();
+  }, alRechazar);
 }
 
-function dbSet(col,id,data)    { return set(ref(db,`jep/${col}/${id}`),data); }
-function dbRemove(col,id)      { return remove(ref(db,`jep/${col}/${id}`)); }
-function dbUpdate(col,id,data) { return update(ref(db,`jep/${col}/${id}`),data); }
-function arr(col)              { return Object.values(state[col]||{}); }
+function avisarError(e) { console.error(e); toast('No se pudo guardar. Revisá la conexión o tus permisos.',false); throw e; }
+function dbSet(col,id,data)    { return set(ref(db,`jep/${col}/${id}`),data).catch(avisarError); }
+function dbRemove(col,id)      { return remove(ref(db,`jep/${col}/${id}`)).catch(avisarError); }
+function dbUpdate(col,id,data) { return update(ref(db,`jep/${col}/${id}`),data).catch(avisarError); }
+// El id sale de la clave y solo se aceptan claves simples, porque va dentro de los onclick
+function arr(col) {
+  return Object.entries(state[col]||{})
+    .filter(([id,v])=>/^[\w-]+$/.test(id)&&v&&typeof v==='object')
+    .map(([id,v])=>({...v,id}));
+}
 
 // ── UTILS ──────────────────────────────────────────
+// Todo dato cargado por una persona pasa por esc() antes de entrar en innerHTML
+function esc(v) { return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function colorDe(m) { return /^#[0-9a-f]{3,8}$/i.test(m.color||'')?m.color:'#2563eb'; }
 function uid() { return Math.random().toString(36).slice(2,10); }
 function initials(n) { return (n||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase(); }
 function fmtDate(d)  { return new Date(d+'T12:00:00').toLocaleDateString('es-AR',{day:'numeric',month:'short'}); }
@@ -139,13 +154,13 @@ function renderDashboard() {
   const proximos=eventos.filter(e=>new Date(e.fecha)>=now).sort((a,b)=>new Date(a.fecha)-new Date(b.fecha)).slice(0,5);
   ul.innerHTML=proximos.length?proximos.map(e=>{
     const d=new Date(e.fecha+'T12:00:00'),t=TIPOS[e.tipo]||TIPOS.evento;
-    return `<div class="upcoming-item"><div class="upcoming-date"><div class="upcoming-day">${d.getDate()}</div><div class="upcoming-mon">${d.toLocaleString('es',{month:'short'})}</div></div><div><div class="upcoming-name">${e.nombre}</div><div class="upcoming-sub">${t.icon} ${t.label}${e.lugar?' · '+e.lugar:''}</div></div></div>`;
+    return `<div class="upcoming-item"><div class="upcoming-date"><div class="upcoming-day">${d.getDate()}</div><div class="upcoming-mon">${d.toLocaleString('es',{month:'short'})}</div></div><div><div class="upcoming-name">${esc(e.nombre)}</div><div class="upcoming-sub">${t.icon} ${t.label}${e.lugar?' · '+esc(e.lugar):''}</div></div></div>`;
   }).join(''):'<div class="empty-state"><div class="ei">📅</div><p>No hay eventos próximos</p></div>';
 
   const ptl=document.getElementById('pending-tasks-list');
   ptl.innerHTML=tareasPend.length?tareasPend.slice(0,5).map(t=>{
     const m=miembros.find(m=>m.id===t.miembroId),e=eventos.find(e=>e.id===t.eventoId);
-    return `<div class="task-item"><div class="task-check" onclick="toggleTarea('${t.id}')"></div><div class="task-info"><div class="task-name">${t.nombre}</div><div class="task-meta">${m?m.nombre:'Sin asignar'}${e?' · '+e.nombre:''}${t.fecha?' · Vence '+fmtDate(t.fecha):''}</div></div><span class="task-priority priority-${t.prioridad}">${t.prioridad}</span></div>`;
+    return `<div class="task-item"><div class="task-check" onclick="toggleTarea('${t.id}')"></div><div class="task-info"><div class="task-name">${esc(t.nombre)}</div><div class="task-meta">${m?esc(m.nombre):'Sin asignar'}${e?' · '+esc(e.nombre):''}${t.fecha?' · Vence '+fmtDate(t.fecha):''}</div></div><span class="task-priority priority-${esc(t.prioridad)}">${esc(t.prioridad)}</span></div>`;
   }).join(''):'<div class="empty-state"><div class="ei">✅</div><p>No hay tareas pendientes</p></div>';
 }
 
@@ -156,12 +171,12 @@ function renderMiembros() {
   let html=miembros.map(m=>`
     <div class="member-card">
       <button class="member-del" onclick="eliminarMiembro('${m.id}')">✕</button>
-      <div class="member-avatar" style="background:${m.color||'#2563eb'}">${initials(m.nombre)}</div>
-      <div class="member-name">${m.nombre}</div>
-      <div class="member-role">${m.rol||'Miembro'}</div>
-      ${m.email?`<div class="member-email">${m.email}</div>`:'<div class="member-incomplete">⚠️ Sin email</div>'}
-      ${m.telefono?`<div class="member-phone">📱 ${m.telefono}</div>`:''}
-      ${m.empresa?`<div class="member-empresa">${m.empresa}</div>`:''}
+      <div class="member-avatar" style="background:${colorDe(m)}">${esc(initials(m.nombre))}</div>
+      <div class="member-name">${esc(m.nombre)}</div>
+      <div class="member-role">${esc(m.rol||'Miembro')}</div>
+      ${m.email?`<div class="member-email">${esc(m.email)}</div>`:'<div class="member-incomplete">⚠️ Sin email</div>'}
+      ${m.telefono?`<div class="member-phone">📱 ${esc(m.telefono)}</div>`:''}
+      ${m.empresa?`<div class="member-empresa">${esc(m.empresa)}</div>`:''}
       <div class="member-actions"><button class="btn btn-secondary btn-sm" onclick="editarMiembro('${m.id}')">✏️ Editar</button></div>
     </div>`).join('');
   for(let i=0;i<12-miembros.length;i++)
@@ -229,9 +244,9 @@ function renderEventos() {
     return `<div class="event-item">
       <div class="event-type-dot ${t.cls}"></div>
       <div class="event-info">
-        <div class="event-name">${t.icon} ${e.nombre}</div>
-        <div class="event-meta">${fmtLong(d)}${e.hora?' · '+e.hora+'h':''}${e.lugar?' · 📍'+e.lugar:''}</div>
-        ${e.desc?`<div class="event-meta" style="margin-top:4px">${e.desc}</div>`:''}
+        <div class="event-name">${t.icon} ${esc(e.nombre)}</div>
+        <div class="event-meta">${fmtLong(d)}${e.hora?' · '+esc(e.hora)+'h':''}${e.lugar?' · 📍'+esc(e.lugar):''}</div>
+        ${e.desc?`<div class="event-meta" style="margin-top:4px">${esc(e.desc)}</div>`:''}
         <div style="margin-top:6px">
           <span class="event-badge ${t.badge}">${t.label}</span>
           ${e.recurrente?`<span class="event-badge" style="background:var(--blue-soft);color:var(--blue);margin-left:4px">🔄 Recurrente</span>`:''}
@@ -321,10 +336,10 @@ window.openNotificarEvento=function(eventoId){
     lista.innerHTML=miembros.map(m=>`
       <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;padding:6px;border-radius:6px;transition:background .1s" onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background=''">
         <input type="checkbox" value="${m.id}" class="notif-check" style="accent-color:var(--blue)" ${m.email?'checked':''}>
-        <span style="width:28px;height:28px;border-radius:50%;background:${m.color||'#2563eb'};display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:.72rem;font-weight:700;flex-shrink:0">${initials(m.nombre)}</span>
+        <span style="width:28px;height:28px;border-radius:50%;background:${colorDe(m)};display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:.72rem;font-weight:700;flex-shrink:0">${esc(initials(m.nombre))}</span>
         <span style="flex:1">
-          <span style="font-weight:600">${m.nombre}</span>
-          ${m.email?`<span style="display:block;font-size:.7rem;color:var(--text-muted)">${m.email}</span>`:'<span style="display:block;font-size:.7rem;color:var(--orange)">⚠️ Sin email — no recibirá el correo</span>'}
+          <span style="font-weight:600">${esc(m.nombre)}</span>
+          ${m.email?`<span style="display:block;font-size:.7rem;color:var(--text-muted)">${esc(m.email)}</span>`:'<span style="display:block;font-size:.7rem;color:var(--orange)">⚠️ Sin email — no recibirá el correo</span>'}
         </span>
       </label>`).join('');
   }
@@ -402,7 +417,7 @@ function renderTareas(){
   const miembros=arr('miembros'),eventos=arr('eventos'),tareas=arr('tareas');
   const fe=document.getElementById('filter-evento');
   const cur=fe.value;
-  fe.innerHTML='<option value="">Todos los eventos</option>'+eventos.map(e=>`<option value="${e.id}" ${cur===e.id?'selected':''}>${e.nombre}</option>`).join('');
+  fe.innerHTML='<option value="">Todos los eventos</option>'+eventos.map(e=>`<option value="${e.id}" ${cur===e.id?'selected':''}>${esc(e.nombre)}</option>`).join('');
   const filtroEvento=fe.value,filtroEstado=document.getElementById('filter-estado').value;
   let lista=[...tareas].sort((a,b)=>a.fecha&&b.fecha?new Date(a.fecha)-new Date(b.fecha):a.fecha?-1:1);
   if(filtroEvento) lista=lista.filter(t=>t.eventoId===filtroEvento);
@@ -414,14 +429,14 @@ function renderTareas(){
     return `<div class="task-item">
       <div class="task-check ${done?'done':''}" onclick="toggleTarea('${t.id}')">${done?'✓':''}</div>
       <div class="task-info">
-        <div class="task-name ${done?'done':''}">${t.nombre}</div>
+        <div class="task-name ${done?'done':''}">${esc(t.nombre)}</div>
         <div class="task-meta">
-          ${m?`<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:14px;height:14px;border-radius:50%;background:${m.color||'#2563eb'};display:inline-block"></span>${m.nombre}</span>`:'Sin asignar'}
-          ${e?' · '+e.nombre:''}${t.fecha?' · Vence '+fmtDate(t.fecha):''}
-          ${t.notas?`<br><span style="font-style:italic">${t.notas}</span>`:''}
+          ${m?`<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:14px;height:14px;border-radius:50%;background:${colorDe(m)};display:inline-block"></span>${esc(m.nombre)}</span>`:'Sin asignar'}
+          ${e?' · '+esc(e.nombre):''}${t.fecha?' · Vence '+fmtDate(t.fecha):''}
+          ${t.notas?`<br><span style="font-style:italic">${esc(t.notas)}</span>`:''}
         </div>
       </div>
-      <span class="task-priority priority-${t.prioridad}">${t.prioridad}</span>
+      <span class="task-priority priority-${esc(t.prioridad)}">${esc(t.prioridad)}</span>
       <button class="btn btn-danger btn-sm btn-icon" onclick="eliminarTarea('${t.id}')" style="margin-left:6px">✕</button>
     </div>`;
   }).join('');
@@ -432,8 +447,8 @@ window.openModalTarea=function(eventoId){
   ['nombre','notas'].forEach(f=>document.getElementById('t-'+f).value='');
   document.getElementById('t-fecha').value='';
   document.getElementById('t-prioridad').value='media';
-  document.getElementById('t-miembro').innerHTML='<option value="">Seleccioná...</option>'+miembros.map(m=>`<option value="${m.id}">${m.nombre}</option>`).join('');
-  document.getElementById('t-evento').innerHTML='<option value="">Sin evento</option>'+eventos.map(e=>`<option value="${e.id}" ${e.id===eventoId?'selected':''}>${e.nombre}</option>`).join('');
+  document.getElementById('t-miembro').innerHTML='<option value="">Seleccioná...</option>'+miembros.map(m=>`<option value="${m.id}">${esc(m.nombre)}</option>`).join('');
+  document.getElementById('t-evento').innerHTML='<option value="">Sin evento</option>'+eventos.map(e=>`<option value="${e.id}" ${e.id===eventoId?'selected':''}>${esc(e.nombre)}</option>`).join('');
   openModal('modal-tarea');
 };
 window.guardarTarea=async function(){
@@ -454,9 +469,9 @@ window.eliminarTarea=async function(id){await dbRemove('tareas',id);toast('Tarea
 // ── EMAILS ─────────────────────────────────────────
 function renderEmails(){
   const miembros=arr('miembros'),eventos=arr('eventos'),tareas=arr('tareas');
-  document.getElementById('email-evento').innerHTML='<option value="">Seleccioná un evento...</option>'+eventos.map(e=>`<option value="${e.id}">${e.nombre}</option>`).join('');
+  document.getElementById('email-evento').innerHTML='<option value="">Seleccioná un evento...</option>'+eventos.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
   const sm=document.getElementById('rec-miembro');
-  sm.innerHTML='<option value="">Seleccioná un miembro...</option>'+miembros.map(m=>`<option value="${m.id}">${m.nombre}${m.email?'':' ⚠️'}</option>`).join('');
+  sm.innerHTML='<option value="">Seleccioná un miembro...</option>'+miembros.map(m=>`<option value="${m.id}">${esc(m.nombre)}${m.email?'':' ⚠️'}</option>`).join('');
   sm.onchange=()=>{
     const m=miembros.find(m=>m.id===sm.value);
     if(!m){document.getElementById('rec-preview').textContent='';return;}
@@ -473,7 +488,7 @@ window.fillEmailEvento=function(){
   const id=document.getElementById('email-evento').value,e=arr('eventos').find(e=>e.id===id);
   if(!e)return;
   const t=TIPOS[e.tipo]||TIPOS.evento,d=new Date(e.fecha+'T12:00:00');
-  const gcLink=`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.nombre)}&dates=${fmtGcalDate(e.fecha,e.hora)}/${fmtGcalDate(e.fecha,e.hora)}&location=${encodeURIComponent(e.lugar||'')}`;
+  const gcLink=`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.nombre)}&dates=${fmtGcalDate(e.fecha,e.hora)}/${fmtGcalFin(e.fecha,e.hora)}&location=${encodeURIComponent(e.lugar||'')}`;
   document.getElementById('email-asunto').value=`${t.icon} Jóvenes Empresarios Paraná — ${e.nombre}`;
   document.getElementById('email-cuerpo').value=`¡Hola a todos!\n\nLes recordamos que el próximo ${t.label} se realizará:\n\n📅 Fecha: ${fmtLong(d)}\n${e.hora?'🕐 Hora: '+e.hora+'hs\n':''}${e.lugar?'📍 Lugar: '+e.lugar+'\n':''}\n${e.desc?e.desc+'\n':''}👉 Agregalo a tu calendario: ${gcLink}\n\n¡Los esperamos!\n\nJóvenes Empresarios Paraná`;
 };
@@ -501,7 +516,7 @@ function renderActas(){
     const mod=a.modalidad==='zoom'?'💻 Zoom':a.modalidad==='hibrida'?'🔀 Híbrida':'📍 Presencial';
     const ev=eventos.find(e=>e.id===a.eventoId);
     const asistentes=Array.isArray(a.asistentes)?a.asistentes:Object.values(a.asistentes||{});
-    return `<div class="event-item"><div style="width:42px;text-align:center;flex-shrink:0"><div style="font-size:1.3rem;font-weight:700;color:var(--blue);line-height:1">${d.getDate()}</div><div style="font-size:.65rem;text-transform:uppercase;color:var(--text-muted)">${d.toLocaleString('es',{month:'short'})} ${d.getFullYear()}</div></div><div class="event-info"><div class="event-name">📋 Acta — ${fmtLong(d)}</div><div class="event-meta">${mod}${a.lugar?' · '+a.lugar:''}${ev?' · '+ev.nombre:''}</div><div class="event-meta" style="margin-top:4px">${asistentes.length} asistente${asistentes.length!==1?'s':''}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verActa('${a.id}')">Ver acta</button><button class="btn btn-danger btn-sm" onclick="eliminarActa('${a.id}')">✕</button></div></div>`;
+    return `<div class="event-item"><div style="width:42px;text-align:center;flex-shrink:0"><div style="font-size:1.3rem;font-weight:700;color:var(--blue);line-height:1">${d.getDate()}</div><div style="font-size:.65rem;text-transform:uppercase;color:var(--text-muted)">${d.toLocaleString('es',{month:'short'})} ${d.getFullYear()}</div></div><div class="event-info"><div class="event-name">📋 Acta — ${fmtLong(d)}</div><div class="event-meta">${mod}${a.lugar?' · '+esc(a.lugar):''}${ev?' · '+esc(ev.nombre):''}</div><div class="event-meta" style="margin-top:4px">${asistentes.length} asistente${asistentes.length!==1?'s':''}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verActa('${a.id}')">Ver acta</button><button class="btn btn-danger btn-sm" onclick="eliminarActa('${a.id}')">✕</button></div></div>`;
   }).join('')+`</div></div>`;
 }
 
@@ -510,9 +525,9 @@ window.openModalActa=function(){
   document.getElementById('a-fecha').value=new Date().toISOString().split('T')[0];
   document.getElementById('a-modalidad').value='presencial';
   ['lugar','temas','decisiones','pasos'].forEach(f=>document.getElementById('a-'+f).value='');
-  document.getElementById('a-evento').innerHTML='<option value="">Sin evento específico</option>'+eventos.map(e=>`<option value="${e.id}">${e.nombre}</option>`).join('');
+  document.getElementById('a-evento').innerHTML='<option value="">Sin evento específico</option>'+eventos.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
   const sa=document.getElementById('a-asistentes');
-  sa.innerHTML=miembros.length?miembros.map(m=>`<label style="display:flex;align-items:center;gap:6px;font-size:.8rem;cursor:pointer;padding:4px"><input type="checkbox" value="${m.id}" style="accent-color:var(--blue)"><span style="width:18px;height:18px;border-radius:50%;background:${m.color||'#2563eb'};display:inline-block"></span>${m.nombre}</label>`).join(''):'<p style="font-size:.8rem;color:var(--text-muted)">Primero cargá miembros en la sección Comisión.</p>';
+  sa.innerHTML=miembros.length?miembros.map(m=>`<label style="display:flex;align-items:center;gap:6px;font-size:.8rem;cursor:pointer;padding:4px"><input type="checkbox" value="${m.id}" style="accent-color:var(--blue)"><span style="width:18px;height:18px;border-radius:50%;background:${colorDe(m)};display:inline-block"></span>${esc(m.nombre)}</label>`).join(''):'<p style="font-size:.8rem;color:var(--text-muted)">Primero cargá miembros en la sección Comisión.</p>';
   openModal('modal-acta');
 };
 window.guardarActa=async function(){
@@ -568,34 +583,51 @@ window.toggleTheme=function(){
   localStorage.setItem('jep_theme',isDark?'light':'dark');
 };
 
-// ── FIREBASE SETUP ─────────────────────────────────
-window.guardarConfigFirebase=async function(){
-  const raw=document.getElementById('fb-config-input').value.trim();
-  const err=document.getElementById('fb-config-error');
+// ── INGRESO ────────────────────────────────────────
+function mostrarPantalla(id) {
+  document.getElementById('setup-overlay').style.display=id==='app'?'none':'flex';
+  document.getElementById('app').style.display=id==='app'?'flex':'none';
+  document.querySelectorAll('.pantalla').forEach(p=>p.hidden=p.id!=='pantalla-'+id);
+}
+window.ingresar=async function(){
+  const err=document.getElementById('login-error');
   err.textContent='';
-  let cfg;
-  try {
-    const json=raw.replace(/\/\/.*/g,'').replace(/(\w+)\s*:/g,'"$1":').replace(/'/g,'"').replace(/,\s*}/g,'}').replace(/,\s*]/g,']');
-    cfg=JSON.parse(json);
-  } catch(e) {
-    try { cfg=Function('"use strict";return('+raw.replace(/^const\s+\w+\s*=\s*/,'').replace(/;?\s*$/,'')+')')(); }
-    catch(e2) { err.textContent='No se pudo leer la configuración. Pegá el bloque completo de Firebase.'; return; }
+  try { await signInWithPopup(auth,new GoogleAuthProvider()); }
+  catch(e) {
+    console.error(e);
+    err.textContent={
+      'auth/popup-closed-by-user':'Se cerró la ventana antes de terminar. Probá de nuevo.',
+      'auth/cancelled-popup-request':'',
+      'auth/popup-blocked':'El navegador bloqueó la ventana de Google. Permití las ventanas emergentes y probá de nuevo.',
+      'auth/unauthorized-domain':'Falta agregar esta dirección en Firebase: Authentication → Configuración → Dominios autorizados.',
+      'auth/operation-not-allowed':'Falta habilitar el ingreso con Google en Firebase → Authentication.',
+      'auth/configuration-not-found':'Falta habilitar el ingreso con Google en Firebase → Authentication.',
+      'auth/network-request-failed':'No hay conexión. Probá de nuevo.',
+    }[e.code]??`No se pudo ingresar (${e.code||e.message}).`;
   }
-  if(!cfg?.apiKey){err.textContent='Falta apiKey. Copiá el bloque completo de configuración.';return;}
-  if(!cfg?.databaseURL){err.textContent='Falta databaseURL. Asegurate de haber creado el Realtime Database en Firebase Console.';return;}
-  localStorage.setItem('jep_firebase_config',JSON.stringify(cfg));
-  if(!initFirebase(cfg)){err.textContent='Error al conectar. Revisá la configuración.';return;}
-  document.getElementById('setup-overlay').style.display='none';
-  document.getElementById('app').style.display='flex';
-  subscribe();
-  navTo('dashboard',document.querySelector('.nav-item'));
-  toast('✅ Conectado a Firebase');
 };
-window.resetConfig=function(){
-  if(!confirm('¿Desconectar de Firebase?'))return;
-  localStorage.removeItem('jep_firebase_config');
-  location.reload();
-};
+window.salir=()=>signOut(auth);
+
+let cortar=null, dentro=false;
+function alCambiarUsuario(user) {
+  if(cortar){cortar();cortar=null;}
+  if(!user){
+    if(dentro){location.reload();return;} // borra de la pantalla los datos ya cargados
+    mostrarPantalla('login');return;
+  }
+  mostrarPantalla('cargando');
+  document.getElementById('usuario-email').textContent=user.email||'';
+  cortar=subscribe(()=>{
+    if(dentro)return;
+    dentro=true; mostrarPantalla('app'); navTo('dashboard',document.querySelector('.nav-item'));
+  },e=>{
+    console.error(e);
+    // Se le quitó el permiso con el panel abierto: recargar para no dejar datos a la vista
+    if(dentro){location.reload();return;}
+    document.getElementById('noauth-email').textContent=user.email||'';
+    mostrarPantalla('noauth');
+  });
+}
 
 // ── BOOT ───────────────────────────────────────────
 const savedTheme=localStorage.getItem('jep_theme');
@@ -604,14 +636,22 @@ if(savedTheme){
   document.getElementById('theme-icon').textContent=savedTheme==='dark'?'☀️':'🌙';
   document.getElementById('theme-label').textContent=savedTheme==='dark'?'Modo claro':'Modo oscuro';
 }
-const savedCfg=localStorage.getItem('jep_firebase_config');
-if(savedCfg){
-  const cfg=JSON.parse(savedCfg);
-  if(initFirebase(cfg)){
-    document.getElementById('setup-overlay').style.display='none';
-    document.getElementById('app').style.display='flex';
-    subscribe();
-    navTo('dashboard',document.querySelector('.nav-item'));
+// La configuración viene de firebase-config.js, igual para todos los dispositivos
+const cfg=typeof firebaseConfig==='undefined'?null:firebaseConfig;
+if(cfg?.apiKey&&cfg?.databaseURL&&initFirebase(cfg)){
+  localStorage.removeItem('jep_firebase_config'); // la versión anterior la guardaba en cada navegador
+  onAuthStateChanged(auth,alCambiarUsuario);
+} else {
+  mostrarPantalla('config');
+  document.getElementById('config-error').textContent=
+    location.protocol==='file:'&&!cfg?'No se encontró firebase-config.js al lado de este archivo.':
+    !cfg?'firebase-config.js no está o tiene un error de escritura.':
+    !cfg.apiKey?'Falta apiKey.':
+    !cfg.databaseURL?'Falta databaseURL: creá la Realtime Database y volvé a copiar el bloque.':'La configuración no es válida.';
+  const vieja=localStorage.getItem('jep_firebase_config');
+  if(vieja){
+    document.getElementById('config-vieja').hidden=false;
+    document.getElementById('config-vieja-texto').value='const firebaseConfig = '+JSON.stringify(JSON.parse(vieja),null,2)+';';
   }
 }
 </script>
@@ -777,26 +817,32 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
   <div class="setup-card">
     <div class="setup-logo">🏢</div>
     <div class="setup-title">Jóvenes Empresarios Paraná</div>
-    <div class="setup-sub">Para que todos los miembros compartan los mismos datos en tiempo real, conectá Firebase (gratis, sin tarjeta de crédito). Solo se hace una vez.</div>
-    <div class="setup-step"><div class="setup-step-num">1</div><div class="setup-step-text">Entrá a <a href="https://console.firebase.google.com" target="_blank">console.firebase.google.com</a> con tu cuenta de Google y creá un nuevo proyecto.</div></div>
-    <div class="setup-step"><div class="setup-step-num">2</div><div class="setup-step-text">En el proyecto: <strong>Build → Realtime Database → Create Database</strong>. Elegí la región y seleccioná <em>"Start in test mode"</em>.</div></div>
-    <div class="setup-step"><div class="setup-step-num">3</div><div class="setup-step-text">Volvé al inicio → click en <strong>&lt;/&gt; (Web)</strong> → registrá la app → copiá el bloque <code>firebaseConfig = { ... }</code>.</div></div>
-    <div class="setup-step"><div class="setup-step-num">4</div><div class="setup-step-text">Pegalo acá abajo. El panel queda conectado para todos los dispositivos.</div></div>
-    <hr class="setup-sep">
-    <div class="form-group">
-      <label class="form-label">Tu configuración de Firebase</label>
-      <textarea class="form-textarea" id="fb-config-input" rows="7" placeholder='const firebaseConfig = {
-  apiKey: "AIza...",
-  authDomain: "tu-proyecto.firebaseapp.com",
-  databaseURL: "https://tu-proyecto-default-rtdb.firebaseio.com",
-  projectId: "tu-proyecto",
-  storageBucket: "tu-proyecto.appspot.com",
-  messagingSenderId: "123456789",
-  appId: "1:123:web:abc"
-};'></textarea>
-      <div class="fb-error" id="fb-config-error"></div>
+
+    <div class="pantalla" id="pantalla-cargando">
+      <div class="setup-sub">Cargando… Si no avanza, revisá tu conexión a internet y recargá la página.</div>
     </div>
-    <button class="btn btn-primary" style="width:100%" onclick="guardarConfigFirebase()">🔥 Conectar con Firebase</button>
+
+    <div class="pantalla" id="pantalla-login" hidden>
+      <div class="setup-sub">Ingresá con la cuenta de Google que autorizó la comisión.</div>
+      <button class="btn btn-primary" style="width:100%;justify-content:center" onclick="ingresar()">Ingresar con Google</button>
+      <div class="fb-error" id="login-error" role="alert"></div>
+      <div class="setup-step-text">¿Abriste el link desde WhatsApp o Instagram y no funciona? Abrilo en Chrome o Safari.</div>
+    </div>
+
+    <div class="pantalla" id="pantalla-noauth" hidden>
+      <div class="setup-sub">La cuenta <strong id="noauth-email"></strong> no está autorizada. Pedile a quien administra el panel que la agregue, y después recargá esta página.</div>
+      <button class="btn btn-primary" style="width:100%;justify-content:center" onclick="location.reload()">Volver a probar</button>
+      <button class="btn btn-secondary" style="width:100%;justify-content:center;margin-top:8px" onclick="salir()">Usar otra cuenta</button>
+    </div>
+
+    <div class="pantalla" id="pantalla-config" hidden>
+      <div class="setup-sub">Falta conectar la base de datos. Se hace una sola vez, en el archivo <code>firebase-config.js</code> del repositorio, y sirve para todos los dispositivos. Los pasos están en <code>LEEME-FIREBASE.txt</code>.</div>
+      <div class="fb-error" id="config-error" role="alert"></div>
+      <div id="config-vieja" hidden>
+        <label class="form-label" for="config-vieja-texto">Este navegador tenía guardada esta configuración. Copiala en firebase-config.js:</label>
+        <textarea class="form-textarea" id="config-vieja-texto" rows="9" readonly></textarea>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -821,7 +867,8 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
   </nav>
   <div class="sidebar-footer">
     <button class="theme-toggle" onclick="toggleTheme()"><span id="theme-icon">🌙</span> <span id="theme-label">Modo oscuro</span></button>
-    <button class="reset-btn" onclick="resetConfig()">⚙️ Cambiar base de datos</button>
+    <button class="reset-btn" onclick="salir()">🚪 Cerrar sesión</button>
+    <div id="usuario-email" style="font-size:.68rem;padding:2px 10px;color:rgba(255,255,255,.45);overflow-wrap:anywhere"></div>
   </div>
 </aside>
 

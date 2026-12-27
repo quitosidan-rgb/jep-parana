@@ -1,17 +1,17 @@
 # Jóvenes Empresarios Paraná — Panel
 
 Panel para gestionar la comisión, los eventos, las tareas y las actas.
-Es un solo archivo: `index.html`. No hay nada que instalar.
+No hay nada que instalar. Se ingresa con una cuenta de Google autorizada.
 
-## Publicarlo gratis (GitHub Pages)
+| Archivo | Para qué sirve |
+|---|---|
+| `index.html` | El panel |
+| `firebase-config.js` | Conexión a Firebase, única para todos los dispositivos. **Hay que completarlo** |
+| `firebase-config.ejemplo.js` | Ejemplo de cómo queda completo |
+| `database.rules.json` | Reglas: solo las cuentas autorizadas leen y escriben |
+| `LEEME-FIREBASE.txt` | Pasos para ponerlo en marcha y qué se cambió |
+| `respaldo/` | Copia exacta del panel original de eco-crm |
 
-1. En este repositorio: **Settings → Pages**.
-2. En *Source* elegir **Deploy from a branch**, rama **main**, carpeta **/ (root)**, y **Save**.
-3. Queda en `https://quitosidan-rgb.github.io/jep-parana/`.
+Todo funciona con planes gratuitos (Firebase Spark y GitHub Pages).
 
-## Datos compartidos (Firebase, plan gratuito)
-
-- Los datos se guardan en Firebase, no en este repositorio.
-- La conexión se guarda en cada navegador: hay que pegar **la misma** configuración una vez en cada dispositivo. Desde ahí todos ven los mismos datos.
-- El "modo de prueba" de Firebase deja la base abierta y vence a los 30 días. No cargar emails ni teléfonos reales sin poner antes un ingreso con usuario.
-- Este repositorio es público: no subir datos de miembros.
+Este repositorio es público: no subir datos de miembros. Los datos van en Firebase.
