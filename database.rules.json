@@ -1,0 +1,31 @@
+{
+  "rules": {
+    "jep": {
+      ".read": "auth != null && auth.token.email_verified === true && (root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true || root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === 'true')",
+      "miembros": {
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && (root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true || root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === 'true')",
+          ".validate": "$id.matches(/^[A-Za-z0-9_-]+$/) && newData.child('id').val() === $id && newData.child('nombre').isString() && newData.child('nombre').val().length > 0"
+        }
+      },
+      "eventos": {
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && (root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true || root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === 'true')",
+          ".validate": "$id.matches(/^[A-Za-z0-9_-]+$/) && newData.child('id').val() === $id && newData.child('nombre').isString() && newData.child('nombre').val().length > 0"
+        }
+      },
+      "tareas": {
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && (root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true || root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === 'true')",
+          ".validate": "$id.matches(/^[A-Za-z0-9_-]+$/) && newData.child('id').val() === $id && newData.child('nombre').isString() && newData.child('nombre').val().length > 0"
+        }
+      },
+      "actas": {
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && (root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true || root.child('autorizados').child(auth.token.email.toLowerCase().replace('.', ',')).val() === 'true')",
+          ".validate": "$id.matches(/^[A-Za-z0-9_-]+$/) && newData.child('id').val() === $id && newData.child('fecha').isString() && newData.child('fecha').val().length > 0"
+        }
+      }
+    }
+  }
+}
