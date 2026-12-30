@@ -47,6 +47,7 @@ function arr(col) {
 // Todo dato cargado por una persona pasa por esc() antes de entrar en innerHTML
 function esc(v) { return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function colorDe(m) { return /^#[0-9a-f]{3,8}$/i.test(m.color||'')?m.color:'#2563eb'; }
+function hoy() { return new Date().toLocaleDateString('sv-SE'); } // AAAA-MM-DD en hora local
 function uid() { return Math.random().toString(36).slice(2,10); }
 function initials(n) { return (n||'?').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase(); }
 function fmtDate(d)  { return new Date(d+'T12:00:00').toLocaleDateString('es-AR',{day:'numeric',month:'short'}); }
@@ -100,6 +101,7 @@ const PAGE_META = {
   tareas:   {title:'Tareas',        sub:'Seguimiento de tareas y responsables'},
   emails:   {title:'Enviar Avisos', sub:'Comunicaciones a miembros y grupo'},
   actas:    {title:'Actas',         sub:'Registro de reuniones y decisiones'},
+  documentos:{title:'Documentos',  sub:'Reglamento, estatuto y otros textos de la comisión'},
 };
 
 window.navTo = function(page,el) {
@@ -124,16 +126,19 @@ function refreshView() {
   if(p==='tareas')    renderTareas();
   if(p==='emails')    renderEmails();
   if(p==='actas')     renderActas();
+  if(p==='documentos') renderDocumentos();
   updateBadges();
 }
 
+const BTN_IMPORTAR=`<button class="btn btn-secondary" onclick="document.getElementById('importar-archivo').click()">⬆️ Importar</button>`;
 function renderTopbarActions(page) {
   const el=document.getElementById('topbar-actions');
   const miembros=arr('miembros');
   if(page==='miembros') el.innerHTML=miembros.length<12?`<button class="btn btn-primary" onclick="openModalMiembro()">+ Agregar miembro</button>`:'';
   else if(page==='eventos') el.innerHTML=`<button class="btn btn-primary" onclick="openModalEvento()">+ Nuevo evento</button>`;
   else if(page==='tareas')  el.innerHTML=`<button class="btn btn-primary" onclick="openModalTarea()">+ Nueva tarea</button>`;
-  else if(page==='actas')   el.innerHTML=`<button class="btn btn-primary" onclick="openModalActa()">+ Nueva acta</button>`;
+  else if(page==='actas')   el.innerHTML=BTN_IMPORTAR+`<button class="btn btn-primary" onclick="openModalActa()">+ Nueva acta</button>`;
+  else if(page==='documentos') el.innerHTML=BTN_IMPORTAR+`<button class="btn btn-primary" onclick="openModalDoc()">+ Nuevo documento</button>`;
   else el.innerHTML='';
 }
 
@@ -546,8 +551,11 @@ window.enviarRecordatorio=function(){
 };
 
 // ── ACTAS ──────────────────────────────────────────
+// Los documentos se guardan junto a las actas con tipo 'documento': así valen las reglas ya publicadas en Firebase
+const soloActas=()=>arr('actas').filter(a=>a.tipo!=='documento');
+const soloDocs=()=>arr('actas').filter(a=>a.tipo==='documento');
 function renderActas(){
-  const actas=arr('actas'),eventos=arr('eventos'),miembros=arr('miembros');
+  const actas=soloActas(),eventos=arr('eventos');
   const el=document.getElementById('actas-list');
   if(!actas.length){el.innerHTML=`<div class="card"><div class="card-body"><div class="empty-state"><div class="ei">📋</div><p>No hay actas registradas.</p></div></div></div>`;return;}
   const sorted=[...actas].sort((a,b)=>new Date(b.fecha)-new Date(a.fecha));
@@ -556,39 +564,49 @@ function renderActas(){
     const mod=a.modalidad==='zoom'?'💻 Zoom':a.modalidad==='hibrida'?'🔀 Híbrida':'📍 Presencial';
     const ev=eventos.find(e=>e.id===a.eventoId);
     const asistentes=Array.isArray(a.asistentes)?a.asistentes:Object.values(a.asistentes||{});
-    return `<div class="event-item"><div style="width:42px;text-align:center;flex-shrink:0"><div style="font-size:1.3rem;font-weight:700;color:var(--blue);line-height:1">${d.getDate()}</div><div style="font-size:.65rem;text-transform:uppercase;color:var(--text-muted)">${d.toLocaleString('es',{month:'short'})} ${d.getFullYear()}</div></div><div class="event-info"><div class="event-name">📋 Acta — ${fmtLong(d)}</div><div class="event-meta">${mod}${a.lugar?' · '+esc(a.lugar):''}${ev?' · '+esc(ev.nombre):''}</div><div class="event-meta" style="margin-top:4px">${asistentes.length} asistente${asistentes.length!==1?'s':''}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verActa('${a.id}')">Ver acta</button><button class="btn btn-danger btn-sm" onclick="eliminarActa('${a.id}')">✕</button></div></div>`;
+    return `<div class="event-item"><div style="width:42px;text-align:center;flex-shrink:0"><div style="font-size:1.3rem;font-weight:700;color:var(--blue);line-height:1">${d.getDate()}</div><div style="font-size:.65rem;text-transform:uppercase;color:var(--text-muted)">${d.toLocaleString('es',{month:'short'})} ${d.getFullYear()}</div></div><div class="event-info"><div class="event-name">📋 Acta — ${fmtLong(d)}</div><div class="event-meta">${mod}${a.lugar?' · '+esc(a.lugar):''}${ev?' · '+esc(ev.nombre):''}</div><div class="event-meta" style="margin-top:4px">${asistentes.length} asistente${asistentes.length!==1?'s':''}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verActa('${a.id}')">Ver acta</button><button class="btn btn-secondary btn-sm" onclick="openModalActa('${a.id}')">Editar</button><button class="btn btn-danger btn-sm" onclick="eliminarActa('${a.id}')">✕</button></div></div>`;
   }).join('')+`</div></div>`;
 }
 
-window.openModalActa=function(){
+let actaEnEdicion=null;
+window.openModalActa=function(id){
   const miembros=arr('miembros'),eventos=arr('eventos');
-  document.getElementById('a-fecha').value=new Date().toISOString().split('T')[0];
-  document.getElementById('a-modalidad').value='presencial';
-  ['lugar','temas','decisiones','pasos'].forEach(f=>document.getElementById('a-'+f).value='');
+  const a=soloActas().find(a=>a.id===id)||{};
+  actaEnEdicion=a.id||null;
+  const presentes=Object.values(a.asistentes||{});
+  document.getElementById('modal-acta-title').textContent=a.id?'Editar acta':'Nueva acta';
+  document.getElementById('a-fecha').value=a.fecha||hoy();
+  document.getElementById('a-modalidad').value=a.modalidad||'presencial';
+  ['lugar','temas','decisiones','pasos','texto'].forEach(f=>document.getElementById('a-'+f).value=a[f]||'');
+  document.getElementById('a-otros').value=presentes.filter(p=>!miembros.some(m=>m.id===p)).join(', ');
   document.getElementById('a-evento').innerHTML='<option value="">Sin evento específico</option>'+eventos.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
+  document.getElementById('a-evento').value=eventos.some(e=>e.id===a.eventoId)?a.eventoId:'';
   const sa=document.getElementById('a-asistentes');
-  sa.innerHTML=miembros.length?miembros.map(m=>`<label style="display:flex;align-items:center;gap:6px;font-size:.8rem;cursor:pointer;padding:4px"><input type="checkbox" value="${m.id}" style="accent-color:var(--blue)"><span style="width:18px;height:18px;border-radius:50%;background:${colorDe(m)};display:inline-block"></span>${esc(m.nombre)}</label>`).join(''):'<p style="font-size:.8rem;color:var(--text-muted)">Primero cargá miembros en la sección Comisión.</p>';
+  sa.innerHTML=miembros.length?miembros.map(m=>`<label style="display:flex;align-items:center;gap:6px;font-size:.8rem;cursor:pointer;padding:4px"><input type="checkbox" value="${m.id}" ${presentes.includes(m.id)?'checked':''} style="accent-color:var(--blue)"><span style="width:18px;height:18px;border-radius:50%;background:${colorDe(m)};display:inline-block"></span>${esc(m.nombre)}</label>`).join(''):'<p style="font-size:.8rem;color:var(--text-muted)">Primero cargá miembros en la sección Comisión.</p>';
   openModal('modal-acta');
 };
 window.guardarActa=async function(){
   const fecha=document.getElementById('a-fecha').value;
   if(!fecha){toast('Completá la fecha',false);return;}
+  const val=f=>document.getElementById('a-'+f).value.trim();
   const checks=document.querySelectorAll('#a-asistentes input[type=checkbox]:checked');
-  const id=uid();
-  await dbSet('actas',id,{id,fecha,modalidad:document.getElementById('a-modalidad').value,lugar:document.getElementById('a-lugar').value.trim(),eventoId:document.getElementById('a-evento').value,asistentes:Array.from(checks).map(c=>c.value),temas:document.getElementById('a-temas').value.trim(),decisiones:document.getElementById('a-decisiones').value.trim(),pasos:document.getElementById('a-pasos').value.trim()});
+  const asistentes=[...Array.from(checks).map(c=>c.value),...val('otros').split(',').map(n=>n.trim()).filter(Boolean)];
+  const id=actaEnEdicion||uid();
+  await dbUpdate('actas',id,{id,fecha,modalidad:val('modalidad'),lugar:val('lugar'),eventoId:val('evento'),asistentes,temas:val('temas'),decisiones:val('decisiones'),pasos:val('pasos'),texto:val('texto')});
   closeModal('modal-acta'); toast('Acta guardada ✓');
 };
 
 let actaActivaTexto='',actaActivaNombre='';
 window.verActa=function(id){
-  const a=arr('actas').find(a=>a.id===id),eventos=arr('eventos'),miembros=arr('miembros');
+  const a=soloActas().find(a=>a.id===id),eventos=arr('eventos'),miembros=arr('miembros');
   if(!a)return;
+  document.getElementById('ver-acta-titulo').textContent='📋 Acta de reunión';
   const d=new Date(a.fecha+'T12:00:00');
   const mod=a.modalidad==='zoom'?'Zoom / Virtual':a.modalidad==='hibrida'?'Híbrida':'Presencial';
   const ev=eventos.find(e=>e.id===a.eventoId);
   const asistentes=Array.isArray(a.asistentes)?a.asistentes:Object.values(a.asistentes||{});
   const nombres=asistentes.map(aid=>{const m=miembros.find(m=>m.id===aid);return m?`${m.nombre} (${m.rol||'Miembro'})`:aid;});
-  actaActivaTexto=`JÓVENES EMPRESARIOS PARANÁ\nACTA DE REUNIÓN\n${'─'.repeat(40)}\n\nFECHA:       ${fmtLong(d)}\nMODALIDAD:   ${mod}${a.lugar?'\nLUGAR:       '+a.lugar:''}${ev?'\nEVENTO:      '+ev.nombre:''}\n\nASISTENTES (${nombres.length}):\n${nombres.map(n=>'  · '+n).join('\n')||'  (no registrados)'}\n\n${'─'.repeat(40)}\nTEMAS TRATADOS:\n${a.temas||'(no registrado)'}\n\n${'─'.repeat(40)}\nDECISIONES TOMADAS:\n${a.decisiones||'(no registrado)'}\n\n${'─'.repeat(40)}\nPRÓXIMOS PASOS:\n${a.pasos||'(no registrado)'}\n\n${'─'.repeat(40)}\nDocumento generado por el Panel de Gestión\nJóvenes Empresarios Paraná`;
+  actaActivaTexto=`JÓVENES EMPRESARIOS PARANÁ\nACTA DE REUNIÓN\n${'─'.repeat(40)}\n\nFECHA:       ${fmtLong(d)}\nMODALIDAD:   ${mod}${a.lugar?'\nLUGAR:       '+a.lugar:''}${ev?'\nEVENTO:      '+ev.nombre:''}\n\nASISTENTES (${nombres.length}):\n${nombres.map(n=>'  · '+n).join('\n')||'  (no registrados)'}\n\n${'─'.repeat(40)}\nTEMAS TRATADOS:\n${a.temas||'(no registrado)'}\n\n${'─'.repeat(40)}\nDECISIONES TOMADAS:\n${a.decisiones||'(no registrado)'}\n\n${'─'.repeat(40)}\nPRÓXIMOS PASOS:\n${a.pasos||'(no registrado)'}\n\n${a.texto?'─'.repeat(40)+'\nTRANSCRIPCIÓN DEL ORIGINAL:\n'+a.texto+'\n\n':''}${'─'.repeat(40)}\nDocumento generado por el Panel de Gestión\nJóvenes Empresarios Paraná`;
   actaActivaNombre=`acta_${a.fecha}.txt`;
   document.getElementById('acta-detalle').textContent=actaActivaTexto;
   openModal('modal-ver-acta');
@@ -596,6 +614,74 @@ window.verActa=function(id){
 window.copiarActa=()=>navigator.clipboard.writeText(actaActivaTexto).then(()=>toast('Acta copiada ✓'));
 window.descargarActa=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([actaActivaTexto],{type:'text/plain'}));a.download=actaActivaNombre;a.click();};
 window.eliminarActa=async function(id){if(!confirm('¿Eliminás esta acta?'))return;await dbRemove('actas',id);toast('Acta eliminada');};
+
+// ── DOCUMENTOS ─────────────────────────────────────
+function renderDocumentos(){
+  const el=document.getElementById('documentos-list');
+  const docs=soloDocs().sort((a,b)=>String(a.titulo).localeCompare(String(b.titulo),'es'));
+  el.innerHTML=`<div class="card"><div class="card-body">`+(docs.map(a=>`<div class="event-item"><div style="font-size:1.4rem;width:42px;text-align:center;flex-shrink:0">📄</div><div class="event-info"><div class="event-name">${esc(a.titulo||'Documento sin título')}</div><div class="event-meta">${esc(fmtLong(new Date(a.fecha+'T12:00:00')))}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verDoc('${a.id}')">Ver</button><button class="btn btn-secondary btn-sm" onclick="openModalDoc('${a.id}')">Editar</button><button class="btn btn-danger btn-sm" onclick="eliminarDoc('${a.id}')">✕</button></div></div>`).join('')||`<div class="empty-state"><div class="ei">📄</div><p>No hay documentos cargados.</p></div>`)+`</div></div>`;
+}
+let docEnEdicion=null;
+window.openModalDoc=function(id){
+  const a=soloDocs().find(a=>a.id===id)||{};
+  docEnEdicion=a.id||null;
+  document.getElementById('modal-doc-title').textContent=a.id?'Editar documento':'Nuevo documento';
+  document.getElementById('d-titulo').value=a.titulo||'';
+  document.getElementById('d-fecha').value=a.fecha||hoy();
+  document.getElementById('d-texto').value=a.texto||'';
+  openModal('modal-doc');
+};
+window.guardarDoc=async function(){
+  const titulo=document.getElementById('d-titulo').value.trim(),fecha=document.getElementById('d-fecha').value;
+  if(!titulo||!fecha){toast('Completá el título y la fecha',false);return;}
+  const id=docEnEdicion||uid();
+  await dbUpdate('actas',id,{id,tipo:'documento',titulo,fecha,texto:document.getElementById('d-texto').value.trim()});
+  closeModal('modal-doc'); toast('Documento guardado ✓');
+};
+window.verDoc=function(id){
+  const a=soloDocs().find(a=>a.id===id);
+  if(!a)return;
+  document.getElementById('ver-acta-titulo').textContent='📄 '+(a.titulo||'Documento');
+  actaActivaTexto=a.texto||'(sin texto)';
+  actaActivaNombre=`${String(a.titulo||'documento').replace(/[^\p{L}\p{N}]+/gu,'_')}.txt`;
+  document.getElementById('acta-detalle').textContent=actaActivaTexto;
+  openModal('modal-ver-acta');
+};
+window.eliminarDoc=async function(id){if(!confirm('¿Eliminás este documento?'))return;await dbRemove('actas',id);toast('Documento eliminado');};
+
+// ── IMPORTAR ───────────────────────────────────────
+// Archivo .json: {"actas":[{id,fecha,...}],"documentos":[{id,titulo,fecha,texto}]}. Con el mismo id se reemplaza, no se duplica
+function leerImportacion(texto){
+  const datos=JSON.parse(texto),miembros=arr('miembros'),vistos=new Set();
+  const norm=n=>String(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+  const txt=v=>typeof v==='string'?v.trim():'';
+  const base=x=>{
+    if(!x||!/^[\w-]+$/.test(x.id||'')||vistos.has(x.id)) throw new Error('hay un id repetido o no válido');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(x.fecha||'')||isNaN(new Date(x.fecha+'T12:00:00'))) throw new Error(`fecha no válida en ${x.id}`);
+    vistos.add(x.id); return {id:x.id,fecha:x.fecha,texto:txt(x.texto)};
+  };
+  const actas=(datos.actas||[]).map(x=>({...base(x),
+    modalidad:['zoom','hibrida'].includes(x.modalidad)?x.modalidad:'presencial',
+    lugar:txt(x.lugar),eventoId:'',temas:txt(x.temas),decisiones:txt(x.decisiones),pasos:txt(x.pasos),
+    asistentes:(x.asistentes||[]).map(n=>miembros.find(m=>norm(m.nombre)===norm(n))?.id||String(n).trim()).filter(Boolean)}));
+  const docs=(datos.documentos||[]).map(x=>{
+    if(!txt(x.titulo)) throw new Error('hay un documento sin título');
+    return {...base(x),tipo:'documento',titulo:txt(x.titulo)};
+  });
+  if(!actas.length&&!docs.length) throw new Error('no trae actas ni documentos');
+  return {actas,docs};
+}
+window.importarArchivo=async function(input){
+  const archivo=input.files[0]; input.value='';
+  if(!archivo)return;
+  let imp;
+  try{imp=leerImportacion(await archivo.text());}
+  catch(e){console.error(e);toast('No se pudo leer el archivo: '+(e instanceof SyntaxError?'no es un .json válido':e.message),false);return;}
+  const items=[...imp.actas,...imp.docs],pisa=items.filter(x=>state.actas[x.id]).length;
+  if(!confirm(`Se van a cargar ${imp.actas.length} acta(s) y ${imp.docs.length} documento(s).`+(pisa?`\n\n${pisa} ya estaban cargados y se reemplazan, incluidos los cambios hechos a mano.`:'')))return;
+  for(const x of items) await dbSet('actas',x.id,x);
+  toast(`Listo: ${items.length} cargado(s) ✓`);
+};
 
 // Los filtros de Eventos y Tareas llaman a estas funciones desde el HTML
 window.renderEventos=renderEventos;
@@ -606,7 +692,8 @@ function updateBadges(){
   document.getElementById('badge-miembros').textContent=arr('miembros').length;
   document.getElementById('badge-eventos').textContent=arr('eventos').length;
   document.getElementById('badge-tareas').textContent=arr('tareas').filter(t=>t.estado==='pendiente').length;
-  document.getElementById('badge-actas').textContent=arr('actas').length;
+  document.getElementById('badge-actas').textContent=soloActas().length;
+  document.getElementById('badge-documentos').textContent=soloDocs().length;
 }
 
 // ── MODAL UTILS ────────────────────────────────────
@@ -910,6 +997,7 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
     <div class="nav-section">Comunicación</div>
     <div class="nav-item" onclick="navTo('emails',this)"><span class="icon">✉️</span> Enviar Avisos</div>
     <div class="nav-item" onclick="navTo('actas',this)"><span class="icon">📋</span> Actas <span class="nav-badge" id="badge-actas">0</span></div>
+    <div class="nav-item" onclick="navTo('documentos',this)"><span class="icon">📄</span> Documentos <span class="nav-badge" id="badge-documentos">0</span></div>
   </nav>
   <div class="sidebar-footer">
     <button class="theme-toggle" onclick="toggleTheme()"><span id="theme-icon">🌙</span> <span id="theme-label">Modo oscuro</span></button>
@@ -981,6 +1069,7 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
     </div>
 
     <div class="view" id="view-actas"><div id="actas-list"></div></div>
+    <div class="view" id="view-documentos"><div id="documentos-list"></div></div>
 
     <div class="view" id="view-emails">
       <div class="grid-2">
@@ -1104,17 +1193,31 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
       <div class="form-group"><label class="form-label">Evento relacionado</label><select class="form-select" id="a-evento"><option value="">Sin evento</option></select></div>
     </div>
     <div class="form-group"><label class="form-label">Asistentes</label><div id="a-asistentes" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:10px;background:var(--surface2);border:1px solid var(--border);border-radius:7px"></div></div>
+    <div class="form-group"><label class="form-label">Otros asistentes (separados por coma)</label><input type="text" class="form-input" id="a-otros"></div>
     <div class="form-group"><label class="form-label">Temas tratados</label><textarea class="form-textarea" id="a-temas" rows="3"></textarea></div>
     <div class="form-group"><label class="form-label">Decisiones tomadas</label><textarea class="form-textarea" id="a-decisiones" rows="3"></textarea></div>
     <div class="form-group"><label class="form-label">Próximos pasos</label><textarea class="form-textarea" id="a-pasos" rows="3"></textarea></div>
+    <div class="form-group"><label class="form-label">Transcripción del original (opcional)</label><textarea class="form-textarea" id="a-texto" rows="5"></textarea></div>
     <div class="modal-actions"><button class="btn btn-secondary" onclick="closeModal('modal-acta')">Cancelar</button><button class="btn btn-primary" onclick="guardarActa()">Guardar acta</button></div>
   </div>
 </div>
 
+<!-- MODAL DOCUMENTO -->
+<div class="modal-overlay" id="modal-doc">
+  <div class="modal modal-lg">
+    <div class="modal-head"><div class="modal-title" id="modal-doc-title">Nuevo documento</div><button class="modal-close" onclick="closeModal('modal-doc')">✕</button></div>
+    <div class="form-group"><label class="form-label">Título *</label><input type="text" class="form-input" id="d-titulo" placeholder="Reglamento interno"></div>
+    <div class="form-group"><label class="form-label">Fecha *</label><input type="date" class="form-input" id="d-fecha"></div>
+    <div class="form-group"><label class="form-label">Texto</label><textarea class="form-textarea" id="d-texto" rows="14"></textarea></div>
+    <div class="modal-actions"><button class="btn btn-secondary" onclick="closeModal('modal-doc')">Cancelar</button><button class="btn btn-primary" onclick="guardarDoc()">Guardar documento</button></div>
+  </div>
+</div>
+<input type="file" id="importar-archivo" accept=".json,application/json" hidden onchange="importarArchivo(this)">
+
 <!-- MODAL VER ACTA -->
 <div class="modal-overlay" id="modal-ver-acta">
   <div class="modal modal-lg">
-    <div class="modal-head"><div class="modal-title">📋 Acta de reunión</div><button class="modal-close" onclick="closeModal('modal-ver-acta')">✕</button></div>
+    <div class="modal-head"><div class="modal-title" id="ver-acta-titulo">📋 Acta de reunión</div><button class="modal-close" onclick="closeModal('modal-ver-acta')">✕</button></div>
     <div id="acta-detalle" style="white-space:pre-wrap;font-size:.85rem;line-height:1.8;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:18px"></div>
     <div class="modal-actions"><button class="btn btn-secondary" onclick="copiarActa()">📋 Copiar</button><button class="btn btn-secondary" onclick="descargarActa()">💾 Guardar .txt</button><button class="btn btn-primary" onclick="closeModal('modal-ver-acta')">Cerrar</button></div>
   </div>

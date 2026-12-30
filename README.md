@@ -1,6 +1,6 @@
 # Jóvenes Empresarios Paraná — Panel
 
-Panel para gestionar la comisión, los eventos, las tareas y las actas.
+Panel para gestionar la comisión, los eventos, las tareas, las actas y los documentos.
 No hay nada que instalar. Se ingresa con una cuenta de Google autorizada.
 
 | Archivo | Para qué sirve |
