@@ -8,7 +8,7 @@
 <script src="firebase-config.js"></script>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getDatabase, ref, set, onValue, remove, update }
+import { getDatabase, ref, set, onValue, remove, update, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -21,13 +21,13 @@ function initFirebase(config) {
 }
 
 // ── STATE ──────────────────────────────────────────
-let state = { miembros:{}, eventos:{}, tareas:{}, actas:{} };
+let state = { miembros:{}, eventos:{}, tareas:{}, actas:{}, temas:{}, asistencia:{} };
 
 // Una sola suscripción a todo: si las reglas rechazan a la persona, el panel no se abre
 function subscribe(alEntrar, alRechazar) {
   return onValue(ref(db,'jep'), snap => {
     const v=snap.val()||{};
-    ['miembros','eventos','tareas','actas'].forEach(col => { state[col]=v[col]||{}; });
+    ['miembros','eventos','tareas','actas','temas','asistencia'].forEach(col => { state[col]=v[col]||{}; });
     alEntrar(); refreshView();
   }, alRechazar);
 }
@@ -95,7 +95,7 @@ const TIPOS = {
 // ── NAV ────────────────────────────────────────────
 let currentPage='dashboard';
 const PAGE_META = {
-  dashboard:{title:'Dashboard',     sub:'Resumen general de la organización'},
+  dashboard:{title:'Inicio',        sub:'Próxima reunión, pendientes y últimas actas'},
   miembros: {title:'Comisión',      sub:'Gestión de los miembros de la comisión'},
   eventos:  {title:'Eventos',       sub:'Calendario y gestión de eventos'},
   tareas:   {title:'Tareas',        sub:'Seguimiento de tareas y responsables'},
@@ -133,8 +133,9 @@ function refreshView() {
 const BTN_IMPORTAR=`<button class="btn btn-secondary" onclick="document.getElementById('importar-archivo').click()">⬆️ Importar</button>`;
 function renderTopbarActions(page) {
   const el=document.getElementById('topbar-actions');
+  if(!esSecretaria){el.innerHTML='';return;}
   const miembros=arr('miembros');
-  if(page==='miembros') el.innerHTML=miembros.length<12?`<button class="btn btn-primary" onclick="openModalMiembro()">+ Agregar miembro</button>`:'';
+  if(page==='miembros') el.innerHTML=`<button class="btn btn-secondary" onclick="openModal('modal-accesos')">👤 Accesos</button>`+(miembros.length<12?`<button class="btn btn-primary" onclick="openModalMiembro()">+ Agregar miembro</button>`:'');
   else if(page==='eventos') el.innerHTML=`<button class="btn btn-primary" onclick="openModalEvento()">+ Nuevo evento</button>`;
   else if(page==='tareas')  el.innerHTML=`<button class="btn btn-primary" onclick="openModalTarea()">+ Nueva tarea</button>`;
   else if(page==='actas')   el.innerHTML=BTN_IMPORTAR+`<button class="btn btn-primary" onclick="openModalActa()">+ Nueva acta</button>`;
@@ -146,19 +147,19 @@ function renderTopbarActions(page) {
 function renderDashboard() {
   const now=new Date(), mes=now.getMonth(), anio=now.getFullYear();
   const miembros=arr('miembros'), eventos=arr('eventos'), tareas=arr('tareas');
-  const eventosMes=eventos.filter(e=>{const d=new Date(e.fecha);return d>=now&&d.getMonth()===mes&&d.getFullYear()===anio;});
-  const tareasPend=tareas.filter(t=>t.estado==='pendiente');
+  const eventosMes=eventos.filter(e=>{const d=new Date(e.fecha+'T12:00:00');return e.fecha>=hoy()&&d.getMonth()===mes&&d.getFullYear()===anio;});
+  const tareasPend=tareas.filter(t=>t.estado==='pendiente').sort((a,b)=>esMia(b)-esMia(a)||String(a.fecha||'9').localeCompare(String(b.fecha||'9')));
   const tareasComp=tareas.filter(t=>t.estado==='completada');
   document.getElementById('st-miembros').textContent=miembros.length;
   document.getElementById('st-eventos').textContent=eventosMes.length;
   document.getElementById('st-tareas').textContent=tareasPend.length;
   document.getElementById('st-completadas').textContent=tareasComp.length;
 
-  const proxReunion=eventos.filter(e=>e.tipo==='reunion'&&new Date(e.fecha)>=now).sort((a,b)=>new Date(a.fecha)-new Date(b.fecha))[0];
+  const proxReunion=proximaReunion();
   const banner=document.getElementById('reunion-banner');
   if(proxReunion){
     const d=new Date(proxReunion.fecha+'T12:00:00');
-    const diff=Math.ceil((d-now)/(1000*60*60*24));
+    const diff=Math.round((d-new Date(hoy()+'T12:00:00'))/(1000*60*60*24));
     document.getElementById('rh-nombre').textContent=proxReunion.nombre;
     document.getElementById('rh-meta').textContent=fmtLong(d)+(proxReunion.hora?' · '+proxReunion.hora+'hs':'')+(proxReunion.lugar?' · 📍 '+proxReunion.lugar:'');
     document.getElementById('rh-dias').textContent=diff;
@@ -166,7 +167,7 @@ function renderDashboard() {
   } else { banner.style.display='none'; }
 
   const ul=document.getElementById('upcoming-list');
-  const proximos=eventos.filter(e=>new Date(e.fecha)>=now).sort((a,b)=>new Date(a.fecha)-new Date(b.fecha)).slice(0,5);
+  const proximos=eventos.filter(e=>e.fecha>=hoy()).sort((a,b)=>new Date(a.fecha)-new Date(b.fecha)).slice(0,5);
   ul.innerHTML=proximos.length?proximos.map(e=>{
     const d=new Date(e.fecha+'T12:00:00'),t=TIPOS[e.tipo]||TIPOS.evento;
     return `<div class="upcoming-item"><div class="upcoming-date"><div class="upcoming-day">${d.getDate()}</div><div class="upcoming-mon">${d.toLocaleString('es',{month:'short'})}</div></div><div><div class="upcoming-name">${esc(e.nombre)}</div><div class="upcoming-sub">${t.icon} ${t.label}${e.lugar?' · '+esc(e.lugar):''}</div></div></div>`;
@@ -177,7 +178,97 @@ function renderDashboard() {
     const m=miembros.find(m=>m.id===t.miembroId),e=eventos.find(e=>e.id===t.eventoId);
     return `<div class="task-item"><div class="task-check" onclick="toggleTarea('${t.id}')"></div><div class="task-info"><div class="task-name">${esc(t.nombre)}</div><div class="task-meta">${m?esc(m.nombre):'Sin asignar'}${e?' · '+esc(e.nombre):''}${t.fecha?' · Vence '+fmtDate(t.fecha):''}</div></div><span class="task-priority priority-${esc(t.prioridad)}">${esc(t.prioridad)}</span></div>`;
   }).join(''):'<div class="empty-state"><div class="ei">✅</div><p>No hay tareas pendientes</p></div>';
+
+  renderSecretaria(proxReunion);
 }
+
+// ── SECRETARÍA ─────────────────────────────────────
+// La secretaría carga y edita; los miembros consultan, confirman asistencia, marcan sus tareas y proponen temas.
+// Los permisos los hacen valer las reglas de Firebase; acá solo se esconden los botones que no corresponden
+let esSecretaria=false, cortesRol=[];
+const claveEmail=e=>e.trim().toLowerCase().replace(/\./g,',');
+const miEmail=()=>(auth?.currentUser?.email||'').toLowerCase();
+const miembroDe=email=>arr('miembros').find(m=>String(m.email||'').trim().toLowerCase()===email);
+const nombreDe=email=>miembroDe(email)?.nombre||email;
+const esMia=t=>!!t.miembroId&&t.miembroId===miembroDe(miEmail())?.id;
+const renglones=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean);
+const proximaReunion=()=>arr('eventos').filter(e=>['reunion','comision'].includes(e.tipo)&&e.fecha>=hoy()).sort((a,b)=>a.fecha.localeCompare(b.fecha))[0];
+const confirmados=(id,que)=>Object.entries(state.asistencia[id]||{}).filter(([,v])=>v===que).map(([k])=>k.replace(/,/g,'.'));
+function resumenAsistencia(id) {
+  const si=confirmados(id,'si').length,no=confirmados(id,'no').length;
+  return si||no?`✅ ${si} va${si===1?'':'n'}${no?` · ❌ ${no} no`:''}`:'';
+}
+function botonesAsistencia(id) {
+  const mia=state.asistencia[id]?.[claveEmail(miEmail())];
+  return `<div class="asistencia"><button class="btn btn-sm ${mia==='si'?'btn-primary':'btn-secondary'}" aria-pressed="${mia==='si'}" onclick="confirmar('${id}','si')">✅ Voy</button><button class="btn btn-sm ${mia==='no'?'btn-primary':'btn-secondary'}" aria-pressed="${mia==='no'}" onclick="confirmar('${id}','no')">❌ No voy</button></div>`;
+}
+window.confirmar=async function(id,que){
+  await dbSet('asistencia/'+id,claveEmail(miEmail()),que);
+  toast(que==='si'?'Confirmaste que vas ✓':'Avisaste que no vas');
+};
+function renderSecretaria(r) {
+  const nombres=que=>confirmados(r.id,que).map(nombreDe).map(esc).join(', ');
+  document.getElementById('reunion-detalle').innerHTML=!r?'<div class="empty-state"><p>Todavía no hay una reunión cargada.</p></div>':
+    (renglones(r.orden).length?`<ol class="orden">${renglones(r.orden).map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:'<div class="event-meta">Sin orden del día por ahora.</div>')+
+    botonesAsistencia(r.id)+
+    (nombres('si')?`<div class="event-meta">✅ Van: ${nombres('si')}</div>`:'')+(nombres('no')?`<div class="event-meta">❌ No van: ${nombres('no')}</div>`:'')+
+    `<div class="asistencia solo-secretaria"><button class="btn btn-secondary btn-sm" onclick="editarEvento('${r.id}')">✏️ Editar</button><button class="btn btn-secondary btn-sm" onclick="openNotificarEvento('${r.id}')">📨 Convocar</button><button class="btn btn-secondary btn-sm" onclick="openModalActa('','${r.id}')">📋 Hacer acta</button></div>`;
+  document.getElementById('temas-lista').innerHTML=arr('temas').sort((a,b)=>a.creado-b.creado).map(t=>`
+    <div class="task-item"><div class="task-info"><div class="task-name" style="overflow-wrap:anywhere">${esc(t.texto)}</div><div class="task-meta">${esc(nombreDe(t.autor))}</div></div>
+    <button class="btn btn-secondary btn-sm solo-secretaria" onclick="sumarTema('${t.id}')">Sumar a la reunión</button>
+    ${esSecretaria||t.autor===miEmail()?`<button class="btn btn-danger btn-sm btn-icon" aria-label="Borrar tema" onclick="borrarTema('${t.id}')">✕</button>`:''}</div>`).join('');
+  document.getElementById('ultimas-actas').innerHTML=soloActas().sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))).slice(0,3).map(a=>`
+    <div class="task-item"><div class="task-info"><div class="task-name">Acta — ${esc(fmtLong(new Date(a.fecha+'T12:00:00')))}</div></div><button class="btn btn-secondary btn-sm" onclick="verActa('${a.id}')">Ver</button></div>`).join('')||'<div class="empty-state"><p>No hay actas todavía</p></div>';
+}
+window.proponerTema=async function(){
+  const campo=document.getElementById('tema-texto'),texto=campo.value.trim();
+  if(!texto)return;
+  await dbSet('temas',uid(),{texto,autor:miEmail(),creado:serverTimestamp()});
+  campo.value=''; toast('Tema propuesto ✓');
+};
+window.sumarTema=async function(id){
+  const t=state.temas[id],r=proximaReunion();
+  if(!r){toast('Primero cargá la próxima reunión en Eventos',false);return;}
+  const orden=[...renglones(r.orden),`${t.texto} (${nombreDe(t.autor)})`].join('\n');
+  await update(ref(db,'jep'),{[`eventos/${r.id}/orden`]:orden,['temas/'+id]:null}).catch(avisarError);
+  toast('Sumado al orden del día ✓');
+};
+window.borrarTema=async function(id){if(!confirm('¿Borrás este tema propuesto?'))return;await dbRemove('temas',id);toast('Tema borrado');};
+
+// Quién lleva la secretaría se decide solo desde la consola de Firebase
+function aplicarRol(es) {
+  esSecretaria=es;
+  document.body.classList.toggle('socio',!es);
+  if(!es) document.querySelectorAll('.modal-overlay.open:not(#modal-ver-acta)').forEach(m=>closeModal(m.id));
+  if(!es&&currentPage==='emails') navTo('dashboard');
+  renderTopbarActions(currentPage); refreshView();
+}
+function seguirRol() {
+  const yo=claveEmail(miEmail());
+  let corteLista=null;
+  const cortarLista=()=>{corteLista?.();corteLista=null;};
+  cortesRol=[cortarLista,onValue(ref(db,'secretaria/'+yo),snap=>{
+    cortarLista(); aplicarRol(snap.val()===true);
+    if(esSecretaria) corteLista=onValue(ref(db,'autorizados'),s=>renderAccesos(s.val()||{},yo),()=>{});
+  },()=>aplicarRol(false))];
+}
+function renderAccesos(lista,yo) {
+  document.getElementById('accesos-lista').innerHTML=Object.keys(lista).sort().map(k=>{
+    const email=k.replace(/,/g,'.');
+    return `<div class="task-item"><div class="task-info"><div class="task-name" style="overflow-wrap:anywhere">${esc(email)}</div></div>${k===yo?'<span class="event-meta">Vos</span>':`<button class="btn btn-danger btn-sm" data-email="${esc(email)}" onclick="quitarAcceso(this.dataset.email)">Quitar</button>`}</div>`;
+  }).join('');
+}
+window.darAcceso=async function(){
+  const campo=document.getElementById('acceso-email'),email=campo.value.trim().toLowerCase();
+  if(!/^[^\s@,.#$[\]/]+(\.[^\s@,.#$[\]/]+)*@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email)){toast('Ese email no es válido',false);return;}
+  await set(ref(db,'autorizados/'+claveEmail(email)),true).catch(avisarError);
+  campo.value=''; toast('Ya puede entrar: '+email);
+};
+window.quitarAcceso=async function(email){
+  if(!confirm(`¿Le quitás el acceso a ${email}? Lo que cargó queda.`))return;
+  await remove(ref(db,'autorizados/'+claveEmail(email))).catch(avisarError);
+  toast('Acceso quitado');
+};
 
 // ── MIEMBROS ───────────────────────────────────────
 function renderMiembros() {
@@ -185,17 +276,17 @@ function renderMiembros() {
   const grid=document.getElementById('members-grid');
   let html=miembros.map(m=>`
     <div class="member-card">
-      <button class="member-del" onclick="eliminarMiembro('${m.id}')">✕</button>
+      <button class="member-del solo-secretaria" onclick="eliminarMiembro('${m.id}')">✕</button>
       <div class="member-avatar" style="background:${colorDe(m)}">${esc(initials(m.nombre))}</div>
       <div class="member-name">${esc(m.nombre)}</div>
       <div class="member-role">${esc(m.rol||'Miembro')}</div>
       ${m.email?`<div class="member-email">${esc(m.email)}</div>`:'<div class="member-incomplete">⚠️ Sin email</div>'}
       ${m.telefono?`<div class="member-phone">📱 ${esc(m.telefono)}</div>`:''}
       ${m.empresa?`<div class="member-empresa">${esc(m.empresa)}</div>`:''}
-      <div class="member-actions"><button class="btn btn-secondary btn-sm" onclick="editarMiembro('${m.id}')">✏️ Editar</button></div>
+      <div class="member-actions solo-secretaria"><button class="btn btn-secondary btn-sm" onclick="editarMiembro('${m.id}')">✏️ Editar</button></div>
     </div>`).join('');
   for(let i=0;i<12-miembros.length;i++)
-    html+=`<div class="member-card empty" onclick="openModalMiembro()"><div style="font-size:2rem;margin-bottom:8px">+</div><div style="font-size:.8rem">Agregar miembro</div></div>`;
+    html+=`<div class="member-card empty solo-secretaria" onclick="openModalMiembro()"><div style="font-size:2rem;margin-bottom:8px">+</div><div style="font-size:.8rem">Agregar miembro</div></div>`;
   grid.innerHTML=html;
   renderTopbarActions('miembros');
 }
@@ -262,19 +353,22 @@ function renderEventos() {
         <div class="event-name">${t.icon} ${esc(e.nombre)}</div>
         <div class="event-meta">${fmtLong(d)}${e.hora?' · '+esc(e.hora)+'h':''}${e.lugar?' · 📍'+esc(e.lugar):''}</div>
         ${e.desc?`<div class="event-meta" style="margin-top:4px">${esc(e.desc)}</div>`:''}
+        ${e.fecha>=hoy()?botonesAsistencia(e.id):''}
         <div style="margin-top:6px">
           <span class="event-badge ${t.badge}">${t.label}</span>
           ${e.recurrente?`<span class="event-badge" style="background:var(--blue-soft);color:var(--blue);margin-left:4px">🔄 Recurrente</span>`:''}
           ${et.length?`<span class="event-badge" style="background:var(--gold-soft);color:#92400e;margin-left:4px">📋 ${et.length} tarea${et.length>1?'s':''}</span>`:''}
           ${typeof e.asistentes==='string'?`<span class="event-badge" style="background:var(--surface2);color:var(--text-mid);margin-left:4px">👥 ${asistentesDe(e).length}</span>`:''}
+          ${resumenAsistencia(e.id)?`<span class="event-badge" style="background:var(--green-soft);color:var(--green);margin-left:4px">${resumenAsistencia(e.id)}</span>`:''}
           ${e.notificado?`<span class="event-badge" style="background:var(--green-soft);color:var(--green);margin-left:4px">✉️ Notificado</span>`:''}
         </div>
       </div>
       <div class="event-actions">
-        <button class="btn btn-secondary btn-sm" onclick="editarEvento('${e.id}')">✏️ Editar</button>
-        <button class="btn btn-primary btn-sm" onclick="openNotificarEvento('${e.id}')">📨 Notificar</button>
-        <button class="btn btn-secondary btn-sm" onclick="nuevoTareaParaEvento('${e.id}')">+ Tarea</button>
-        <button class="btn btn-danger btn-sm" onclick="eliminarEvento('${e.id}')">✕</button>
+        <button class="btn btn-secondary btn-sm solo-secretaria" onclick="editarEvento('${e.id}')">✏️ Editar</button>
+        <button class="btn btn-primary btn-sm solo-secretaria" onclick="openNotificarEvento('${e.id}')">📨 Notificar</button>
+        <button class="btn btn-secondary btn-sm solo-secretaria" onclick="openModalActa('','${e.id}')">📋 Acta</button>
+        <button class="btn btn-secondary btn-sm solo-secretaria" onclick="nuevoTareaParaEvento('${e.id}')">+ Tarea</button>
+        <button class="btn btn-danger btn-sm solo-secretaria" onclick="eliminarEvento('${e.id}')">✕</button>
       </div>
     </div>`;
   }).join('');
@@ -315,11 +409,12 @@ window.openModalEvento=function(id){
     document.getElementById('e-hora').value=e.hora??'19:00';
     document.getElementById('e-lugar').value=e.lugar||'';
     document.getElementById('e-desc').value=e.desc||'';
+    document.getElementById('e-orden').value=e.orden||'';
     document.getElementById('e-recurrente').value=e.recurrente||'';
     document.getElementById('modal-evento-title').textContent='Editar evento';
     document.getElementById('btn-guardar-evento').textContent='Guardar cambios';
   } else {
-    ['nombre','lugar','desc'].forEach(f=>document.getElementById('e-'+f).value='');
+    ['nombre','lugar','desc','orden'].forEach(f=>document.getElementById('e-'+f).value='');
     document.getElementById('e-tipo').value='reunion';
     document.getElementById('e-fecha').value='';
     document.getElementById('e-hora').value='19:00';
@@ -337,7 +432,7 @@ window.guardarEvento=async function(){
   const nombre=document.getElementById('e-nombre').value.trim();
   const fecha=document.getElementById('e-fecha').value;
   if(!nombre||!fecha){toast('Completá nombre y fecha',false);return;}
-  const data={nombre,fecha,tipo:document.getElementById('e-tipo').value,hora:document.getElementById('e-hora').value,lugar:document.getElementById('e-lugar').value.trim(),desc:document.getElementById('e-desc').value.trim(),recurrente:document.getElementById('e-recurrente').value};
+  const data={nombre,fecha,tipo:document.getElementById('e-tipo').value,hora:document.getElementById('e-hora').value,lugar:document.getElementById('e-lugar').value.trim(),desc:document.getElementById('e-desc').value.trim(),orden:document.getElementById('e-orden').value.trim(),recurrente:document.getElementById('e-recurrente').value};
   if(arr('miembros').length) data.asistentes=idsMarcados('e-asistentes').join(',');
   if(editEventoId){
     await dbUpdate('eventos',editEventoId,data);
@@ -385,17 +480,19 @@ function actualizarPreviewNotif(e,miembros){
 
   const cuerpo=`¡Hola!
 
-Te invitamos al próximo ${t.label}:
+Te invitamos a: ${t.label}
 
 📅 Fecha: ${fmtLong(d)}
 ${e.hora?'🕐 Hora: '+e.hora+'hs\n':''}${e.lugar?'📍 Lugar: '+e.lugar+'\n':''}
-${e.desc?e.desc+'\n':''}
+${e.desc?e.desc+'\n':''}${renglones(e.orden).length?'\n📌 Orden del día:\n'+renglones(e.orden).map((t,i)=>`${i+1}. ${t}`).join('\n')+'\n':''}
+✅ Confirmá si venís: ${location.origin+location.pathname}
 👉 Agregalo a tu calendario: ${linkGcal({...e,desc:''})}
 
 ¡Los esperamos!
 Jóvenes Empresarios Paraná`;
 
   document.getElementById('notif-preview').textContent=cuerpo;
+  document.getElementById('notif-whatsapp').href='https://wa.me/?text='+encodeURIComponent(cuerpo);
   document.getElementById('notif-enviar').onclick=()=>enviarNotifEvento(e,conEmail,cuerpo);
 
   const status=document.getElementById('notif-status');
@@ -451,6 +548,7 @@ window.descargarICS=descargarICS;
 window.eliminarEvento=async function(id){
   if(!confirm('¿Eliminás este evento?'))return;
   await dbRemove('eventos',id);
+  await dbRemove('asistencia',id);
   const tareas=arr('tareas').filter(t=>t.eventoId===id);
   await Promise.all(tareas.map(t=>dbRemove('tareas',t.id)));
   toast('Evento eliminado');
@@ -482,7 +580,7 @@ function renderTareas(){
         </div>
       </div>
       <span class="task-priority priority-${esc(t.prioridad)}">${esc(t.prioridad)}</span>
-      <button class="btn btn-danger btn-sm btn-icon" onclick="eliminarTarea('${t.id}')" style="margin-left:6px">✕</button>
+      <button class="btn btn-danger btn-sm btn-icon solo-secretaria" onclick="eliminarTarea('${t.id}')" style="margin-left:6px">✕</button>
     </div>`;
   }).join('');
 }
@@ -505,6 +603,7 @@ window.guardarTarea=async function(){
 };
 window.toggleTarea=async function(id){
   const t=arr('tareas').find(t=>t.id===id);if(!t)return;
+  if(!esSecretaria&&!esMia(t)){toast('Solo podés marcar tus tareas',false);return;}
   const nuevo=t.estado==='completada'?'pendiente':'completada';
   await dbUpdate('tareas',id,{estado:nuevo});
   toast(nuevo==='completada'?'✓ Tarea completada':'Tarea reabierta');
@@ -564,14 +663,17 @@ function renderActas(){
     const mod=a.modalidad==='zoom'?'💻 Zoom':a.modalidad==='hibrida'?'🔀 Híbrida':'📍 Presencial';
     const ev=eventos.find(e=>e.id===a.eventoId);
     const asistentes=Array.isArray(a.asistentes)?a.asistentes:Object.values(a.asistentes||{});
-    return `<div class="event-item"><div style="width:42px;text-align:center;flex-shrink:0"><div style="font-size:1.3rem;font-weight:700;color:var(--blue);line-height:1">${d.getDate()}</div><div style="font-size:.65rem;text-transform:uppercase;color:var(--text-muted)">${d.toLocaleString('es',{month:'short'})} ${d.getFullYear()}</div></div><div class="event-info"><div class="event-name">📋 Acta — ${fmtLong(d)}</div><div class="event-meta">${mod}${a.lugar?' · '+esc(a.lugar):''}${ev?' · '+esc(ev.nombre):''}</div><div class="event-meta" style="margin-top:4px">${asistentes.length} asistente${asistentes.length!==1?'s':''}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verActa('${a.id}')">Ver acta</button><button class="btn btn-secondary btn-sm" onclick="openModalActa('${a.id}')">Editar</button><button class="btn btn-danger btn-sm" onclick="eliminarActa('${a.id}')">✕</button></div></div>`;
+    return `<div class="event-item"><div style="width:42px;text-align:center;flex-shrink:0"><div style="font-size:1.3rem;font-weight:700;color:var(--blue);line-height:1">${d.getDate()}</div><div style="font-size:.65rem;text-transform:uppercase;color:var(--text-muted)">${d.toLocaleString('es',{month:'short'})} ${d.getFullYear()}</div></div><div class="event-info"><div class="event-name">📋 Acta — ${fmtLong(d)}</div><div class="event-meta">${mod}${a.lugar?' · '+esc(a.lugar):''}${ev?' · '+esc(ev.nombre):''}</div><div class="event-meta" style="margin-top:4px">${asistentes.length} asistente${asistentes.length!==1?'s':''}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verActa('${a.id}')">Ver acta</button><button class="btn btn-secondary btn-sm solo-secretaria" onclick="openModalActa('${a.id}')">Editar</button><button class="btn btn-danger btn-sm solo-secretaria" onclick="eliminarActa('${a.id}')">✕</button></div></div>`;
   }).join('')+`</div></div>`;
 }
 
 let actaEnEdicion=null;
-window.openModalActa=function(id){
+window.openModalActa=function(id,eventoId){
   const miembros=arr('miembros'),eventos=arr('eventos');
-  const a=soloActas().find(a=>a.id===id)||{};
+  const e=eventos.find(e=>e.id===eventoId);
+  // Desde una reunión: arranca con su fecha, lugar, orden del día y los que confirmaron
+  const a=soloActas().find(a=>a.id===id)||(e?{fecha:e.fecha,lugar:e.lugar,temas:e.orden,eventoId,
+    asistentes:confirmados(eventoId,'si').map(em=>miembroDe(em)?.id||em)}:{});
   actaEnEdicion=a.id||null;
   const presentes=Object.values(a.asistentes||{});
   document.getElementById('modal-acta-title').textContent=a.id?'Editar acta':'Nueva acta';
@@ -619,7 +721,7 @@ window.eliminarActa=async function(id){if(!confirm('¿Eliminás esta acta?'))ret
 function renderDocumentos(){
   const el=document.getElementById('documentos-list');
   const docs=soloDocs().sort((a,b)=>String(a.titulo).localeCompare(String(b.titulo),'es'));
-  el.innerHTML=`<div class="card"><div class="card-body">`+(docs.map(a=>`<div class="event-item"><div style="font-size:1.4rem;width:42px;text-align:center;flex-shrink:0">📄</div><div class="event-info"><div class="event-name">${esc(a.titulo||'Documento sin título')}</div><div class="event-meta">${esc(fmtLong(new Date(a.fecha+'T12:00:00')))}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verDoc('${a.id}')">Ver</button><button class="btn btn-secondary btn-sm" onclick="openModalDoc('${a.id}')">Editar</button><button class="btn btn-danger btn-sm" onclick="eliminarDoc('${a.id}')">✕</button></div></div>`).join('')||`<div class="empty-state"><div class="ei">📄</div><p>No hay documentos cargados.</p></div>`)+`</div></div>`;
+  el.innerHTML=`<div class="card"><div class="card-body">`+(docs.map(a=>`<div class="event-item"><div style="font-size:1.4rem;width:42px;text-align:center;flex-shrink:0">📄</div><div class="event-info"><div class="event-name">${esc(a.titulo||'Documento sin título')}</div><div class="event-meta">${esc(fmtLong(new Date(a.fecha+'T12:00:00')))}</div></div><div class="event-actions"><button class="btn btn-secondary btn-sm" onclick="verDoc('${a.id}')">Ver</button><button class="btn btn-secondary btn-sm solo-secretaria" onclick="openModalDoc('${a.id}')">Editar</button><button class="btn btn-danger btn-sm solo-secretaria" onclick="eliminarDoc('${a.id}')">✕</button></div></div>`).join('')||`<div class="empty-state"><div class="ei">📄</div><p>No hay documentos cargados.</p></div>`)+`</div></div>`;
 }
 let docEnEdicion=null;
 window.openModalDoc=function(id){
@@ -738,6 +840,7 @@ window.salir=()=>signOut(auth);
 let cortar=null, dentro=false;
 function alCambiarUsuario(user) {
   if(cortar){cortar();cortar=null;}
+  cortesRol.forEach(c=>c()); cortesRol=[];
   if(!user){
     if(dentro){location.reload();return;} // borra de la pantalla los datos ya cargados
     mostrarPantalla('login');return;
@@ -746,7 +849,7 @@ function alCambiarUsuario(user) {
   document.getElementById('usuario-email').textContent=user.email||'';
   cortar=subscribe(()=>{
     if(dentro)return;
-    dentro=true; mostrarPantalla('app'); navTo('dashboard',document.querySelector('.nav-item'));
+    dentro=true; mostrarPantalla('app'); navTo('dashboard',document.querySelector('.nav-item')); seguirRol();
   },e=>{
     console.error(e);
     // Se le quitó el permiso con el panel abierto: recargar para no dejar datos a la vista
@@ -927,6 +1030,12 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
 .asistente:hover{background:var(--surface2)}
 .asistente-avatar{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:.72rem;font-weight:700;flex-shrink:0}
 
+/* Secretaría */
+.socio .solo-secretaria{display:none}
+.orden{padding-left:20px;line-height:1.7;overflow-wrap:anywhere}
+.asistencia{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 6px}
+.proponer{display:flex;gap:8px}
+
 /* Notificar modal */
 .notif-event-card{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:16px}
 .notif-event-title{font-size:.95rem;font-weight:700}
@@ -941,9 +1050,23 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
 .notify.show{transform:translateY(0);opacity:1}
 ::-webkit-scrollbar{width:4px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
 @media(max-width:900px){.members-grid{grid-template-columns:repeat(3,1fr)}.stats-row{grid-template-columns:repeat(2,1fr)}.grid-2{grid-template-columns:1fr}.event-actions{flex-direction:column}}
+/* Celular: el menú pasa a una franja arriba */
+@media(max-width:700px){
+  #app{flex-direction:column;height:100dvh}
+  .sidebar{width:100%;overflow:visible}
+  .sidebar-brand,.nav-section,#usuario-email{display:none}
+  .nav{display:flex;flex:none;overflow-x:auto;padding:8px}
+  .nav-item{flex-shrink:0;margin:0}
+  .sidebar-footer{display:flex;padding:0 8px}
+  .theme-toggle,.reset-btn{width:auto;margin:0;font-size:.72rem}
+  .main{min-height:0}
+  .topbar{padding:12px 16px;gap:10px;flex-wrap:wrap}
+  .topbar-actions,.modal-actions,.notif-cal-actions{flex-wrap:wrap}
+  .content{padding:16px}
+}
 </style>
 </head>
-<body>
+<body class="socio">
 
 <!-- SETUP -->
 <div id="setup-overlay">
@@ -989,13 +1112,13 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
   </div>
   <nav class="nav">
     <div class="nav-section">Principal</div>
-    <div class="nav-item active" onclick="navTo('dashboard',this)"><span class="icon">📊</span> Dashboard</div>
+    <div class="nav-item active" onclick="navTo('dashboard',this)"><span class="icon">📊</span> Inicio</div>
     <div class="nav-item" onclick="navTo('miembros',this)"><span class="icon">👥</span> Comisión <span class="nav-badge" id="badge-miembros">0</span></div>
     <div class="nav-section">Actividades</div>
     <div class="nav-item" onclick="navTo('eventos',this)"><span class="icon">📅</span> Eventos <span class="nav-badge" id="badge-eventos">0</span></div>
     <div class="nav-item" onclick="navTo('tareas',this)"><span class="icon">✅</span> Tareas <span class="nav-badge" id="badge-tareas">0</span></div>
     <div class="nav-section">Comunicación</div>
-    <div class="nav-item" onclick="navTo('emails',this)"><span class="icon">✉️</span> Enviar Avisos</div>
+    <div class="nav-item solo-secretaria" onclick="navTo('emails',this)"><span class="icon">✉️</span> Enviar Avisos</div>
     <div class="nav-item" onclick="navTo('actas',this)"><span class="icon">📋</span> Actas <span class="nav-badge" id="badge-actas">0</span></div>
     <div class="nav-item" onclick="navTo('documentos',this)"><span class="icon">📄</span> Documentos <span class="nav-badge" id="badge-documentos">0</span></div>
   </nav>
@@ -1008,7 +1131,7 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
 
 <div class="main">
   <div class="topbar">
-    <div><div class="page-title" id="page-title">Dashboard</div><div class="page-sub" id="page-sub">Resumen general</div></div>
+    <div><div class="page-title" id="page-title">Inicio</div><div class="page-sub" id="page-sub">Resumen general</div></div>
     <div class="topbar-actions" id="topbar-actions"></div>
   </div>
   <div class="content">
@@ -1017,11 +1140,17 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
       <div id="reunion-banner" class="reunion-highlight">
         <div class="reunion-highlight-icon">📆</div>
         <div class="reunion-highlight-info">
-          <div class="reunion-highlight-label">Próxima Reunión Mensual Regular</div>
+          <div class="reunion-highlight-label">Próxima reunión</div>
           <div class="reunion-highlight-name" id="rh-nombre">—</div>
           <div class="reunion-highlight-meta" id="rh-meta">—</div>
         </div>
         <div class="reunion-countdown"><div class="reunion-days" id="rh-dias">—</div><div class="reunion-days-label">días</div></div>
+      </div>
+      <div class="grid-2" style="margin-bottom:20px">
+        <div class="card"><div class="card-head"><div class="card-title">📌 Orden del día y asistencia</div></div><div class="card-body" id="reunion-detalle"></div></div>
+        <div class="card"><div class="card-head"><div class="card-title">💡 Temas propuestos para la reunión</div></div><div class="card-body">
+          <form class="proponer" onsubmit="event.preventDefault();proponerTema()"><input type="text" class="form-input" id="tema-texto" maxlength="200" aria-label="Tema para la próxima reunión" placeholder="Proponé un tema"><button class="btn btn-primary">Proponer</button></form>
+          <div id="temas-lista"></div></div></div>
       </div>
       <div class="stats-row">
         <div class="stat-card"><div class="stat-label">Comisión</div><div class="stat-value" id="st-miembros">0</div><div class="stat-sub">de 12 miembros</div><div class="stat-accent" style="background:var(--blue)"></div></div>
@@ -1032,6 +1161,7 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
       <div class="grid-2">
         <div class="card"><div class="card-head"><div class="card-title">📅 Próximos eventos</div></div><div class="card-body" id="upcoming-list"></div></div>
         <div class="card"><div class="card-head"><div class="card-title">✅ Tareas pendientes</div></div><div class="card-body" id="pending-tasks-list"></div></div>
+        <div class="card"><div class="card-head"><div class="card-title">📋 Últimas actas</div></div><div class="card-body" id="ultimas-actas"></div></div>
       </div>
     </div>
 
@@ -1127,6 +1257,7 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
     </div>
     <div class="form-group"><label class="form-label">Lugar</label><input type="text" class="form-input" id="e-lugar" placeholder="Bar El Ágora, Paraná"></div>
     <div class="form-group"><label class="form-label">Descripción</label><textarea class="form-textarea" id="e-desc"></textarea></div>
+    <div class="form-group"><label class="form-label" for="e-orden">Orden del día (un tema por renglón)</label><textarea class="form-textarea" id="e-orden" rows="4"></textarea></div>
     <div class="form-group"><label class="form-label">¿Es recurrente?</label><select class="form-select" id="e-recurrente"><option value="">No, es único</option><option value="mensual-regular">📆 Reunión mensual regular</option><option value="ultimo-miercoles">Último miércoles de cada mes</option><option value="mensual">Mensual (mismo día)</option></select></div>
     <div class="form-group"><label class="form-label">Asistentes</label><div id="e-asistentes" class="asistentes"></div></div>
     <div class="modal-actions"><button class="btn btn-secondary" onclick="closeModal('modal-evento')">Cancelar</button><button class="btn btn-primary" id="btn-guardar-evento" onclick="guardarEvento()">Guardar evento</button></div>
@@ -1152,11 +1283,12 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
       <div class="notif-status" id="notif-status"></div>
     </div>
     <div class="form-group">
-      <label class="form-label">Vista previa del email</label>
+      <label class="form-label">Vista previa del mensaje</label>
       <div id="notif-preview" style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px;font-size:.8rem;white-space:pre-wrap;max-height:180px;overflow-y:auto;color:var(--text-mid)"></div>
     </div>
     <div class="modal-actions">
       <button class="btn btn-secondary" onclick="closeModal('modal-notificar')">Cerrar</button>
+      <a class="btn btn-secondary" id="notif-whatsapp" href="#" target="_blank" rel="noopener" style="text-decoration:none">💬 Enviar por WhatsApp</a>
       <button class="btn btn-primary" id="notif-enviar">✉️ Enviar por email</button>
     </div>
   </div>
@@ -1213,6 +1345,16 @@ body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--
   </div>
 </div>
 <input type="file" id="importar-archivo" accept=".json,application/json" hidden onchange="importarArchivo(this)">
+
+<!-- MODAL ACCESOS -->
+<div class="modal-overlay" id="modal-accesos">
+  <div class="modal">
+    <div class="modal-head"><div class="modal-title">Quiénes pueden entrar</div><button class="modal-close" onclick="closeModal('modal-accesos')">✕</button></div>
+    <div class="form-group"><label class="form-label" for="acceso-email">Email de la cuenta de Google</label>
+      <div style="display:flex;gap:8px"><input type="email" class="form-input" id="acceso-email"><button class="btn btn-primary" onclick="darAcceso()">Agregar</button></div></div>
+    <div id="accesos-lista"></div>
+  </div>
+</div>
 
 <!-- MODAL VER ACTA -->
 <div class="modal-overlay" id="modal-ver-acta">

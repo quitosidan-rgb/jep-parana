@@ -34,8 +34,15 @@ Los nombres de los menús pueden variar un poco según el idioma de la consola.
          ana@gmail,com : true
 
    Agregate primero a vos. Para quitar a alguien, borrá su línea.
-   La lista se cambia solo desde la consola, nunca desde el panel.
+   La secretaría también la cambia desde el panel: Comisión > Accesos.
    Cargar a alguien como miembro en el panel NO le da permiso para entrar.
+
+   SECRETARÍA: en la raíz agregá también "secretaria" (sin tilde) y adentro
+   tu email escrito igual, con valor true. Tiene que estar en las dos listas.
+   Quién lleva la secretaría se cambia solo desde la consola.
+
+       secretaria
+         juan,perez@gmail,com : true
 
 6. CONFIGURACIÓN
    Configuración del proyecto (engranaje) > Tus apps > Web (</>) > registrar.
@@ -76,6 +83,17 @@ QUÉ SE HIZO (27/12/2026)
 - El .ics cumple el formato (hora de Argentina, comas, eventos sin hora).
 
 
+SECRETARÍA (30/12/2026)
+-----------------------
+- La secretaría carga y edita comisión, eventos, tareas, actas y documentos,
+  convoca, arma el orden del día y administra quién entra.
+- Los miembros ven todo, confirman si van, marcan sus propias tareas y
+  proponen temas para la próxima reunión. Para marcar sus tareas, su ficha en
+  Comisión tiene que tener el mismo email con el que entran.
+- Si el panel ya estaba en marcha: primero agregá "secretaria" como dice el
+  paso 5 y después volvé a hacer el paso 3 (reglas nuevas).
+
+
 CÓMO INVITAR A UN EVENTO
 ------------------------
 1. Eventos > Nuevo evento: completá los datos y marcá los asistentes.
@@ -98,6 +116,3 @@ SIN PROBAR, porque necesita la configuración real:
 - La ventana de Google (en la prueba se simuló la cuenta).
 - El proyecto real de Firebase y la publicación en GitHub Pages.
 - Celulares y otros navegadores.
-
-SIN TOCAR (ya era así en el original):
-- Un evento de hoy no figura entre los "próximos" del Dashboard.
