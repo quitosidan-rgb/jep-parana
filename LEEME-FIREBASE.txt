@@ -34,8 +34,15 @@ Los nombres de los menús pueden variar un poco según el idioma de la consola.
          ana@gmail,com : true
 
    Agregate primero a vos. Para quitar a alguien, borrá su línea.
-   La lista se cambia solo desde la consola, nunca desde el panel.
+   Un moderador también la cambia desde el panel: Foro > Accesos.
    Cargar a alguien como miembro en el panel NO le da permiso para entrar.
+
+   MODERADOR DEL FORO: en la raíz agregá también "moderadores" y adentro tu
+   email escrito igual, con valor true. Tiene que estar en las dos listas.
+   Quién es moderador se cambia solo desde la consola.
+
+       moderadores
+         juan,perez@gmail,com : true
 
 6. CONFIGURACIÓN
    Configuración del proyecto (engranaje) > Tus apps > Web (</>) > registrar.
@@ -74,6 +81,16 @@ QUÉ SE HIZO (27/12/2026)
   "Invitar con Google Calendar" ya los trae cargados: al guardar ahí, Google
   pregunta si les manda la invitación. El .ics también los incluye.
 - El .ics cumple el formato (hora de Argentina, comas, eventos sin hora).
+
+
+FORO (30/12/2026)
+-----------------
+- Cualquier autorizado abre temas y comenta. Se publica al instante, sin
+  aprobación previa. Cada uno puede borrar sus propios comentarios.
+- El moderador fija, cierra y borra temas, borra cualquier comentario y
+  administra quién entra. No puede cambiar lo que escribió otro.
+- Si el panel ya estaba en marcha: volvé a hacer el paso 3 (reglas nuevas) y
+  agregá "moderadores" como dice el paso 5. Hasta entonces el foro no guarda.
 
 
 CÓMO INVITAR A UN EVENTO
