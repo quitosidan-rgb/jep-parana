@@ -34,14 +34,14 @@ Los nombres de los menús pueden variar un poco según el idioma de la consola.
          ana@gmail,com : true
 
    Agregate primero a vos. Para quitar a alguien, borrá su línea.
-   Un moderador también la cambia desde el panel: Foro > Accesos.
+   La secretaría también la cambia desde el panel: Comisión > Accesos.
    Cargar a alguien como miembro en el panel NO le da permiso para entrar.
 
-   MODERADOR DEL FORO: en la raíz agregá también "moderadores" y adentro tu
-   email escrito igual, con valor true. Tiene que estar en las dos listas.
-   Quién es moderador se cambia solo desde la consola.
+   SECRETARÍA: en la raíz agregá también "secretaria" (sin tilde) y adentro
+   tu email escrito igual, con valor true. Tiene que estar en las dos listas.
+   Quién lleva la secretaría se cambia solo desde la consola.
 
-       moderadores
+       secretaria
          juan,perez@gmail,com : true
 
 6. CONFIGURACIÓN
@@ -83,14 +83,15 @@ QUÉ SE HIZO (27/12/2026)
 - El .ics cumple el formato (hora de Argentina, comas, eventos sin hora).
 
 
-FORO (30/12/2026)
------------------
-- Cualquier autorizado abre temas y comenta. Se publica al instante, sin
-  aprobación previa. Cada uno puede borrar sus propios comentarios.
-- El moderador fija, cierra y borra temas, borra cualquier comentario y
-  administra quién entra. No puede cambiar lo que escribió otro.
-- Si el panel ya estaba en marcha: volvé a hacer el paso 3 (reglas nuevas) y
-  agregá "moderadores" como dice el paso 5. Hasta entonces el foro no guarda.
+SECRETARÍA (30/12/2026)
+-----------------------
+- La secretaría carga y edita comisión, eventos, tareas, actas y documentos,
+  convoca, arma el orden del día y administra quién entra.
+- Los miembros ven todo, confirman si van, marcan sus propias tareas y
+  proponen temas para la próxima reunión. Para marcar sus tareas, su ficha en
+  Comisión tiene que tener el mismo email con el que entran.
+- Si el panel ya estaba en marcha: primero agregá "secretaria" como dice el
+  paso 5 y después volvé a hacer el paso 3 (reglas nuevas).
 
 
 CÓMO INVITAR A UN EVENTO
@@ -115,6 +116,3 @@ SIN PROBAR, porque necesita la configuración real:
 - La ventana de Google (en la prueba se simuló la cuenta).
 - El proyecto real de Firebase y la publicación en GitHub Pages.
 - Celulares y otros navegadores.
-
-SIN TOCAR (ya era así en el original):
-- Un evento de hoy no figura entre los "próximos" del Dashboard.
